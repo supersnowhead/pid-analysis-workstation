@@ -11,13 +11,20 @@
 <main class="release-notes">
 <p><a href="./">Back to the workstation</a></p>
 <h1>PID Analysis Workstation</h1>
-<h2>Web V1.0 candidate</h2>
-<p>Historical CSV trending and comparison in the browser. Changes in this candidate refine axis colors, chart visibility controls and the inspector line samples.</p>
-<h2>Excel PID Capture &amp; Analysis Tool V12.0 candidate</h2>
-<p>Built from the V12-RC8 production baseline. RC8 refined owner workbook layout and theme behavior, Center Follow inspector positioning, and saved worksheet guidance. Excel CSV interchange and the companion workspace format are retained.</p>
-<p>The intended release asset is <code>PID-Capture-Analysis-V12.0.xlsm</code>. Distribution is pending owner approval and a workbook privacy review.</p>
+<h2>Web V1.0</h2>
+<p>Trend and compare historical CSV captures, inspect recorded samples and markers, and compare PID metrics in your browser. New workspaces start empty. Load Demo Data provides synthetic examples.</p>
+<h2>Excel PID Capture &amp; Analysis Tool V12.0</h2>
+<p>Capture and trend signals in desktop Excel, compare captures, and export CSV and a companion Web workspace. The workbook opens with a self-contained Sim profile.</p>
+<p><a href="https://github.com/supersnowhead/pid-analysis-workstation/releases/download/excel-v12.0/PID-Capture-Analysis-V12.0.xlsm">Download Excel PID Capture &amp; Analysis Tool — V12.0</a></p>
+<p>SHA-256 <code>3053a7fd97df14222c7a3640f3f5061a50eaac7e6572fb4bde45185bb633d69e</code></p>
+<h3>Recording rate and validation</h3>
+<ul>
+<li>Use 1 Hz for this initial release. Short native 1 Hz validation passed.</li>
+<li>Short native 4 Hz validation stopped cleanly and preserved all recorded data, but recorded 67 of approximately 80 expected samples.</li>
+<li>Use actual recorded timestamps when evaluating capture timing. Final endurance testing and live PLC field qualification remain outstanding.</li>
+</ul>
 <h2>Requirements and setup</h2>
-<p>Use Windows desktop Excel with VBA macros permitted by your organization. Before opening the approved asset, compare its SHA-256 with the release checksum. Configure the approved read-only acquisition sources for your site before live capture.</p>
+<p>Verify the download checksum. Open the workbook in Windows desktop Excel and follow your organization's VBA macro policy. Start with Sim at 1 Hz to try capture, comparison and export. Configure your own approved read-only acquisition sources before connecting to live equipment.</p>
 <h2>Historical interchange</h2>
 <p>Import PIDV11DATA CSV into the workstation for historical trending. To also load controller settings and Engineer Notes when supplied by Excel, open the companion file under Workspace → Open Workspace. Save any active workspace before replacing it.</p>
 </main>
