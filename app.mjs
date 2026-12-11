@@ -1,6 +1,6 @@
-import { importCSV, defaultMapping, number, readCaptureCSV, writeCaptureCSV } from './csv.mjs';
+import { importCSV, defaultMapping, number, readCaptureCSV, writeCaptureCSV, readDelimited, tableCSV } from './csv.mjs';
 import { analyze } from './analysis.mjs';
-import { coordinates, timeline, drawTrend, lowerBound, offset, label, inspectIndex } from './chart.mjs';
+import { coordinates, timeline, drawTrend, lowerBound, offset, label, inspectIndex, chartRangeValue } from './chart.mjs';
 import { assignedLane, exportAnnotated, sampleModel, signalKey, styles, nextMarkerId, markerIdentifier, analysisMapping } from './workstation.mjs';
 import {fields as pidFields, importedMetadata, metadataValue, signalUnit} from './metadata.mjs';
 import { demoCSV } from './demo.mjs';
@@ -30,6 +30,7 @@ let selected = null, unit = 'elapsed', view = [0, 1], cursor = null, serial = 0,
 let bounds = { left: 63, width: 1 };
 let playbackPoint=null;
 let drag = null;
+let measurement=null, measurementUnit=null, measuringCursor=null;
 const canvas = by('trend');
 const status = (message, error = false) => {
   by('status').textContent = message;
@@ -146,11 +147,14 @@ function importText(text, name) {
 }
 
 const mode = () => by('chart-mode').value;
-const activeCaptures = () => captures.filter(c => c.visible && coordinates(c,unit).length);
+const activeCaptures = (axis=unit) => captures.filter(c => c.visible && coordinates(c,axis).length);
+function fullRange(axis){
+  const active=activeCaptures(axis);
+  return active.length?[Math.min(...active.map(c=>coordinates(c,axis)[0]-offset(c,axis))),
+    Math.max(...active.map(c=>coordinates(c,axis).at(-1)-offset(c,axis)))]:null;
+}
 function fit() {
-  const active = activeCaptures();
-  view = active.length ? [Math.min(...active.map(c=>coordinates(c,unit)[0]-offset(c,unit))),
-    Math.max(...active.map(c=>coordinates(c,unit).at(-1)-offset(c,unit)))] : [0, 1];
+  view=fullRange(unit)??[0,1];
   if (view[0] === view[1]) view[1] += 1;
   cursor = null;playbackPoint=null;
   updateTrend(true);
@@ -164,14 +168,15 @@ function updateTrend(updateMetrics = false) {
   const estimated=by('unit').querySelector('option[value="estimated"]');
   estimated.disabled=!captures.some(c=>c.visible&&c.interval>0);
   if(unit==='estimated'&&estimated.disabled){unit='sample';by('unit').value=unit;cursor=null;}
+  if(measurement&&measurementUnit!==unit) clearMeasurement();
   if (!frame) frame = requestAnimationFrame(() => {
     frame = 0;
     const range=selected?.visible?selected.playRange.map(row=>row==null?null:pointAt(selected,row)):[];
     const highlight=qualityPointer?.c===selected?qualityPointer.points.map(row=>pointAt(selected,row)):[];
     bounds = drawTrend(canvas, captures, selected, view, unit, cursor,mode(),
-      {grid:preferences.grid,range,highlight});
+      {grid:preferences.grid,range,highlight,measurement});
     renderLegend();
-    renderCursor();renderPlayback();
+    renderCursor();renderPlayback();renderMeasurement();
     for(const output of by('axis-settings').querySelectorAll('output')){
       const range=bounds.scale.get(Number(output.dataset.group));
       const text=range?'Effective '+range.map(n=>label(n,2)).join(' to '):'No visible signal';
@@ -181,10 +186,10 @@ function updateTrend(updateMetrics = false) {
   if (updateMetrics) { renderMetrics();scheduleSave(); }
 }
 
-function captureInspection(c, axis=cursor) {
+function captureInspection(c, axis=cursor, useInspector=true) {
   const xs=coordinates(c,unit);
-  if(qualityPointer?.c===c&&axis===cursor&&cursor===pointAt(c,qualityPointer.row))return {sample:c.index[qualityPointer.row]};
-  if(playbackPoint?.c===c&&axis===playbackPoint.location)return {sample:c.index[playbackPoint.row]};
+  if(useInspector&&qualityPointer?.c===c&&axis===cursor&&cursor===pointAt(c,qualityPointer.row))return {sample:c.index[qualityPointer.row]};
+  if(useInspector&&playbackPoint?.c===c&&axis===playbackPoint.location)return {sample:c.index[playbackPoint.row]};
   if(axis===null)return {};
   const rows=timeline(c,unit);
   const result=inspectIndex(xs,rows,axis+offset(c,unit),c.gap,unit==='elapsed'||unit==='clock');
@@ -198,8 +203,8 @@ function pointAt(c,row) {
 function recordedLabel(c,sample) {
   if (!Number.isFinite(sample.time)) return '—';
   const raw=c.data.rows[sample.row][c.mapping.time];
-  const stamp=(c.data.epoch||['1900','1904'].includes(c.mapping.mode))?new Date(Math.round(sample.time*1000)):null;
-  return stamp&&Number.isFinite(+stamp)?stamp.toISOString().replace('T',' ').replace('Z',' (Excel clock)'):String(raw);
+  const stamp=(c.data.epoch||['1900','1904'].includes(c.mapping.mode))?formatClock(sample.time):null;
+  return stamp?stamp.replace('Z',' (Excel clock)'):String(raw);
 }
 function renderCursor() {
   const panel = by('cursor'), floating=by('floating-inspector');
@@ -471,6 +476,8 @@ function renderMarkers() {
     (c?.reference>=0?'Reference at sample '+(c.reference+1):'Reference at recording start');
   by('open-export').disabled=!captures.length;
   by('open-raw').disabled=!selected;
+  by('edit-table').disabled=!selected;
+  by('edit-table').textContent=selected?.editable?'Edit selected table':'Make editable copy';
 }
 function renderPanels() {
   by('capture-title').textContent=selected?captureName(selected):'Trend comparison';
@@ -563,25 +570,28 @@ by('paste-submit').onclick=()=>{
   catch(error) { by('paste-dialog').showModal();by('paste-error').textContent=error.message; }
 };
 by('mapping').onclick=by('configure-pid').onclick=openMapping;
-const mappingDialog=by('mapping-dialog');
-const mappingTitle=mappingDialog.querySelector('h2');
-let mappingDrag;
-mappingTitle.onpointerdown=event=>{
-  if(event.button!==0)return;
-  const rect=mappingDialog.getBoundingClientRect();
-  mappingDrag={x:event.clientX-rect.left,y:event.clientY-rect.top};
-  mappingTitle.setPointerCapture(event.pointerId);
-};
-mappingTitle.onpointermove=event=>{
-  if(!mappingDrag)return;
-  const left=clamp(0,event.clientX-mappingDrag.x,Math.max(0,innerWidth-mappingDialog.offsetWidth));
-  const top=clamp(0,event.clientY-mappingDrag.y,Math.max(0,innerHeight-mappingDialog.offsetHeight));
-  Object.assign(mappingDialog.style,{margin:'0',left:left+'px',top:top+'px'});
-};
-mappingTitle.onlostpointercapture=()=>{mappingDrag=null;};
-mappingDialog.onclose=()=>{
-  for(const property of ['margin','left','top'])mappingDialog.style.removeProperty(property);
-};
+function movableDialog(dialog){
+  const title=dialog.querySelector('h2');
+  let grab;
+  title.onpointerdown=event=>{
+    if(event.button!==0)return;
+    const rect=dialog.getBoundingClientRect();
+    grab={x:event.clientX-rect.left,y:event.clientY-rect.top};
+    title.setPointerCapture(event.pointerId);
+  };
+  title.onpointermove=event=>{
+    if(!grab)return;
+    const left=clamp(0,event.clientX-grab.x,Math.max(0,innerWidth-dialog.offsetWidth));
+    const top=clamp(0,event.clientY-grab.y,Math.max(0,innerHeight-dialog.offsetHeight));
+    Object.assign(dialog.style,{margin:'0',left:left+'px',top:top+'px'});
+  };
+  title.onlostpointercapture=()=>{grab=null;};
+  dialog.addEventListener('close',()=>{
+    for(const property of ['margin','left','top'])dialog.style.removeProperty(property);
+  });
+}
+movableDialog(by('mapping-dialog'));
+movableDialog(by('table-dialog'));
 by('mapping-expand').onclick=event=>{
   const expanded=by('mapping-dialog').classList.toggle('mapping-expanded');
   event.target.textContent=expanded?'Restore size':'Expand';
@@ -612,6 +622,99 @@ by('unit').onchange=event=>{
   pausePlayback();unit=next;fit();
 };
 by('full').onclick=fit;
+const clockBase=()=>selected?.visible&&selected.hasClock?selected.origin+offset(selected,'clock'):NaN;
+function formatClock(seconds){
+  const whole=Math.floor(seconds);
+  const micros=Math.round((seconds-whole)*1e6);
+  const stamp=new Date((whole+Math.floor(micros/1e6))*1000);
+  return Number.isFinite(+stamp)?stamp.toISOString().slice(0,19).replace('T',' ')+'.'+String(micros%1e6).padStart(6,'0')+'Z':'';
+}
+function fillRange(){
+  const axis=by('range-unit').value;
+  const [start,end]=(axis===unit?view:fullRange(axis))??[0,1];
+  const display=value=>axis==='clock'?formatClock(clockBase()+value):
+    axis==='sample'?String(Math.max(1,Math.round(value)+1)):String(value);
+  by('range-start').value=display(start);
+  by('range-end').value=display(end);
+  by('range-help').textContent=axis==='clock'?
+    'Time reference: '+selected.data.name+'. Enter YYYY-MM-DD HH:mm:ss.sss with Z or an offset. Without an offset, UTC is used. Excel clocks are timezone-neutral.':
+    axis==='sample'?'Enter whole, one-based sample numbers on the visible chart axis.':'Enter elapsed seconds, including fractions as needed.';
+  by('range-error').textContent='';
+}
+by('open-range').onclick=()=>{
+  const modes={clock:'Recorded date and time',elapsed:'Recorded elapsed seconds',estimated:'Estimated elapsed seconds',sample:'Sample numbers'};
+  const options=Object.entries(modes).filter(([axis])=>axis==='clock'?Number.isFinite(clockBase()):activeCaptures(axis).length);
+  if(!options.length){status('Import or create a capture before setting a viewing range.',true);return;}
+  by('range-unit').replaceChildren(...options.map(([axis,title])=>option(axis,title)));
+  by('range-unit').value=options.some(([axis])=>axis===unit)?unit:options[0][0];
+  fillRange();by('range-dialog').showModal();
+};
+by('range-unit').onchange=fillRange;
+by('apply-range').onclick=()=>{
+  const axis=by('range-unit').value;
+  const [start,end]=['range-start','range-end'].map(id=>chartRangeValue(by(id).value,axis,clockBase()));
+  const error=by('range-error');
+  if(start===null||end===null||!Number.isFinite(end-start)||end<=start){error.textContent='Enter a valid start and a later end.';return;}
+  if(!activeCaptures(axis).some(c=>{
+    const xs=coordinates(c,axis), shift=offset(c,axis);
+    return xs[lowerBound(xs,start+shift-1e-7)]<=end+shift+1e-7;
+  })){error.textContent='No visible samples fall inside that interval.';return;}
+  pausePlayback();unit=axis;by('unit').value=axis;
+  view=[start,end];cursor=null;by('range-dialog').close();
+  updateTrend(true);
+};
+function clearMeasurement(){
+  measurement=[null,null];measurementUnit=unit;measuringCursor=null;
+}
+by('measure').onclick=()=>{
+  if(measurement)measurement=null;
+  else{
+    measurementUnit=unit;
+    measurement=[.28,.7].map(fraction=>view[0]+(view[1]-view[0])*fraction);
+  }
+  measuringCursor=null;
+  by('measurement').hidden=!measurement;
+  by('measure').setAttribute('aria-pressed',String(!!measurement));
+  updateTrend();
+};
+for(const [i,id] of ['place-a','place-b'].entries())by(id).onclick=()=>{
+  measuringCursor=measuringCursor===i?null:i;renderMeasurement();
+};
+by('clear-measurement').onclick=()=>{clearMeasurement();updateTrend();};
+function renderMeasurement(){
+  if(!measurement)return;
+  const panel=by('measurement-values');
+  const [a,b]=measurement;
+  const axisLabel=value=>!Number.isFinite(value)?'—':unit==='sample'?'Sample '+label(value+1,2):
+    unit==='clock'&&Number.isFinite(clockBase())?formatClock(clockBase()+value):
+    label(value,6)+(unit==='estimated'?' s estimated':' s recorded elapsed');
+  panel.replaceChildren(el('p','A '+axisLabel(a)+' · B '+axisLabel(b)+
+    (a!==null&&b!==null?' · Δ '+label(b-a,6)+(unit==='sample'?' samples':' s'):''),{class:'meta'}));
+  for(const [i,id] of ['place-a','place-b'].entries())by(id).setAttribute('aria-pressed',String(measuringCursor===i));
+  if(measurement.every(value=>value===null)||!activeCaptures().length)return;
+  const table=el('table'),heading=el('tr');
+  for(const name of ['Capture / pen','A','B','Δ B − A'])heading.append(el('th',name,{scope:'col'}));
+  const head=el('thead'), body=el('tbody');head.append(heading);table.append(head,body);
+  for(const c of activeCaptures()){
+    const [left,right]=measurement.map(value=>captureInspection(c,value,false));
+    const sampleLabel=({sample,inGap})=>sample?(Number.isFinite(sample.time)?recordedLabel(c,sample):
+      '#'+(sample.row+1)+(unit==='estimated'?' · estimated time':'')):inGap?'Recording gap':'—';
+    const stamp=el('tr');
+    const delta=Number.isFinite(left.sample?.time)&&Number.isFinite(right.sample?.time)?
+      label(right.sample.time-left.sample.time,6)+' s recorded':'—';
+    stamp.append(el('th',c.data.name,{scope:'row'}),el('td',sampleLabel(left)),el('td',sampleLabel(right)),el('td',delta));
+    body.append(stamp);
+    for(const pen of c.pens.filter(item=>item.visible&&item.column>=0)){
+      const x=left.sample?number(c.data.rows[left.sample.row][pen.column]):null;
+      const y=right.sample?number(c.data.rows[right.sample.row][pen.column]):null;
+      const row=el('tr');
+      row.append(el('th',pen.name,{scope:'row'}),el('td',label(x,8)),el('td',label(y,8)),
+        el('td',x===null||y===null?'—':label(y-x,8)));
+      body.append(row);
+    }
+  }
+  panel.append(table);
+}
 function zoom(factor, anchor = (view[0]+view[1])/2) {
   const next=view.map(edge=>anchor+(edge-anchor)*factor);
   if (next[1]-next[0] >= (unit==='sample'?1:.001)) {view=next;updateTrend(true);}
@@ -620,8 +723,20 @@ by('zoom-in').onclick=()=>zoom(.6);
 by('zoom-out').onclick=()=>zoom(1.65);
 const pointer = event => view[0]+(event.clientX-canvas.getBoundingClientRect().left-bounds.left)/bounds.width*(view[1]-view[0]);
 canvas.addEventListener('wheel',event=>{event.preventDefault();zoom(event.deltaY>0?1.18:.85,pointer(event));},{passive:false});
-canvas.onpointerdown=event=>{if(event.button!==0)return;pausePlayback();canvas.setPointerCapture(event.pointerId);drag={x:event.clientX,view:[...view]};};
+canvas.onpointerdown=event=>{
+  if(event.button!==0)return;
+  pausePlayback();canvas.setPointerCapture(event.pointerId);
+  const value=pointer(event), tolerance=10*(view[1]-view[0])/bounds.width;
+  const index=measurement?.findIndex(position=>Number.isFinite(position)&&Math.abs(value-position)<=tolerance)??-1;
+  const handle=measurement?(measuringCursor??index):-1;
+  if(handle>=0){
+    drag={handle};measurement[handle]=clamp(view[0],value,view[1]);measuringCursor=null;updateTrend();
+  }else drag={x:event.clientX,view:[...view]};
+};
 canvas.onpointermove=event=>{
+  if(drag?.handle!==undefined&&measurement){
+    measurement[drag.handle]=clamp(view[0],pointer(event),view[1]);updateTrend();return;
+  }
   if(drag){const delta=(event.clientX-drag.x)/bounds.width*(drag.view[1]-drag.view[0]);view=drag.view.map(v=>v-delta);}
   if(playing)return;playbackPoint=null;if(qualityPointer){qualityPointer=null;updateQualityNav();}hoverPoint={x:event.clientX,y:event.clientY};cursor=pointer(event);updateTrend();
 };
@@ -1108,7 +1223,7 @@ for(const [side,key,sign] of [['left','hideLeft',1],['right','hideRight',-1]]){
 }
 function saveCapture(c){
   return {
-      text:c.data.originalText,name:c.data.name,id:c.id,visible:c.visible,mapping:c.mapping,
+      text:c.data.originalText,name:c.data.name,id:c.id,visible:c.visible,mapping:c.mapping,editable:c.editable===true,
       interval:c.interval,intervalMode:c.intervalMode,manualInterval:c.manualInterval,pidConfirmed:c.pidConfirmed,reference:c.reference,pens:c.pens,axes:c.axes,lanes:c.lanes,pid:c.pid,pidOrigins:c.pidOrigins,signalUnits:c.signalUnits,playRange:c.playRange,markers:c.markers
   };
 }
@@ -1142,7 +1257,7 @@ function restoreCaptures(record){
     if(!Array.isArray(saved.markers)||!saved.markers.every(m=>m&&integer(m.index,0,data.rows.length-1)&&
         ['string','number','boolean'].includes(typeof m.id)&&['string','number','boolean'].includes(typeof m.note)))
       throw Error('Workspace annotations are invalid.');
-    const c={data,id:saved.id,color:palette[(saved.id-1)%palette.length],dash:[[],[7,4],[2,4],[10,3,2,3]][(saved.id-1)%4],
+    const c={data,id:saved.id,editable:saved.editable===true&&!data.epoch,color:palette[(saved.id-1)%palette.length],dash:[[],[7,4],[2,4],[10,3,2,3]][(saved.id-1)%4],
       visible:saved.visible!==false,reference:integer(saved.reference,-1,data.rows.length-1)?saved.reference:-1,
       interval:null,intervalMode:saved.intervalMode==='manual'||saved.intervalMode===undefined&&saved.interval>0?'manual':'auto',
       manualInterval:num(saved.manualInterval??saved.interval,0.000001,Number.MAX_VALUE/Math.max(1,data.rows.length))?saved.manualInterval??saved.interval:null,
@@ -1173,6 +1288,7 @@ function appendCaptures(restored){
 }
 function applyWorkspace(record, restored=restoreCaptures(record)){
   pausePlayback();captures.splice(0,captures.length,...restored);
+  if(measurement)clearMeasurement();
   serial=captures.reduce((id,c)=>Math.max(id,c.id),0);
   selected=captures[record.selected]??captures.at(-1)??null;
   const next=['elapsed','sample','clock','estimated'].includes(record.unit)?record.unit:'sample';
@@ -1271,6 +1387,7 @@ function wipe(clearPreferences){
   clearTimeout(saveTimer);saveTimer=null;sessionReady=false;pausePlayback();
   captures.length=0;selected=null;serial=0;notes='';by('engineer-notes').value='';by('clipboard').value='';
   cursor=null;unit='elapsed';by('unit').value=unit;playStart=null;markerEdit=null;hoverPoint=null;
+  if(measurement)clearMeasurement();
   by('scope').selectedIndex=0;
   for(const id of ['band','cv-min','cv-max'])by(id).value=by(id).defaultValue;
   for(const id of ['marker-id','marker-note','marker-sample'])by(id).value='';
@@ -1330,6 +1447,197 @@ by('raw-first').onchange=()=>rawPage(by('raw-first').valueAsNumber-1);
 by('raw-back').onclick=()=>rawPage(by('raw-first').valueAsNumber-201);
 by('raw-next').onclick=()=>rawPage(by('raw-first').valueAsNumber+199);
 by('raw-dialog').onclose=()=>{rawCapture=null;by('raw-data').value='';};
+const editorHeadings=['Timestamp','SP','PV','CV'];
+const editorExample=[
+  ['2026-01-15 09:00:00.000Z','50','48.2','35'],
+  ['2026-01-15 09:00:00.250Z','50','48.8','36'],
+  ['2026-01-15 09:00:00.750Z','50','50.1','38']
+];
+const editorLimit={rows:20000,columns:64,page:25};
+let tableDraft=null;
+function editorShape(rows,columns){
+  if(rows>editorLimit.rows||columns>editorLimit.columns)
+    throw Error('The table editor supports up to 20,000 samples and 64 columns.');
+}
+function setEditorData(headings, rows, retain=false){
+  editorShape(rows.length,headings.length);
+  Object.assign(tableDraft,{
+    columns:headings.map((text,index)=>({text,original:retain?index:-1})),
+    rows:rows.map((cells,index)=>({cells:cells.map(value=>String(value??'')),original:retain?index:-1})),
+    page:0,column:0
+  });
+  if(!rows.length)tableDraft.rows.push({cells:headings.map(()=>''),original:-1});
+  renderTable();
+}
+function renderTable(){
+  const {columns,rows,page,column}=tableDraft;
+  const grid=by('table-grid'), header=el('thead'), labels=el('tr'), body=el('tbody');
+  const input=(text,title,change)=>{
+    const cell=el('input',undefined,{type:'text','aria-label':title,autocomplete:'off'});
+    cell.value=text;cell.oninput=()=>change(cell.value);
+    return cell;
+  };
+  labels.append(el('th','Sample',{scope:'col'}));
+  for(const [index,entry] of columns.entries()){
+    const cell=input(entry.text,'Heading '+(index+1),value=>{entry.text=value;});
+    cell.onfocus=()=>{tableDraft.column=index;};
+    const heading=el('th',undefined,{scope:'col'});heading.append(cell);labels.append(heading);
+  }
+  const start=page*editorLimit.page,end=Math.min(start+editorLimit.page,rows.length);
+  for(let index=start;index<end;index++){
+    const record=rows[index], row=el('tr');
+    const heading=el('th',undefined,{scope:'row'}), remove=el('button','×',{type:'button','aria-label':'Remove sample '+(index+1)});
+    remove.disabled=rows.length===1;
+    remove.onclick=()=>{
+      rows.splice(index,1);
+      tableDraft.page=Math.min(page,Math.ceil(rows.length/editorLimit.page)-1);renderTable();
+    };
+    heading.append(el('span',String(index+1)),remove);row.append(heading);
+    for(const [col,entry] of columns.entries()){
+      const cell=input(record.cells[col],(entry.text||'Column '+(col+1))+', sample '+(index+1),value=>{record.cells[col]=value;});
+      cell.dataset.row=index;cell.dataset.column=col;
+      cell.onfocus=()=>{tableDraft.column=col;};
+      const item=el('td');item.append(cell);row.append(item);
+    }
+    body.append(row);
+  }
+  header.append(labels);grid.replaceChildren(header,body);
+  by('table-page').textContent='Samples '+(start+1)+'–'+end+' of '+rows.length;
+  by('table-prev').disabled=!page;
+  by('table-next').disabled=end===rows.length;
+  by('table-column-remove').disabled=columns.length===1;
+}
+function openTable(source=null){
+  try{
+    const updating=source?.editable===true;
+    tableDraft={source,updating};
+    setEditorData(source?.data.header??editorHeadings,source?.data.rows??editorExample,!!source);
+    by('table-title').textContent=updating?'Edit Table':source?'Make Editable Copy':'Create Table';
+    by('table-name').value=updating?source.data.name:source?source.data.name.slice(0,114)+' copy':'New capture';
+    by('table-commit').textContent=updating?'Update Capture':'Create Capture';
+    by('table-error').textContent='';
+    by('table-paste').value='';
+    by('table-paste-headings').checked=true;
+    by('table-dialog').showModal();
+  }catch(error){tableDraft=null;by('workspace-error').textContent=error.message;}
+}
+by('create-table').onclick=()=>openTable();
+by('edit-table').onclick=()=>openTable(selected);
+by('table-dialog').addEventListener('close',()=>{tableDraft=null;by('table-grid').replaceChildren();});
+for(const [id,step] of [['table-prev',-1],['table-next',1]])by(id).onclick=()=>{tableDraft.page+=step;renderTable();};
+function tableAction(action){
+  by('table-error').textContent='';
+  try{action();}catch(error){by('table-error').textContent=error.message;}
+}
+by('table-example').onclick=()=>tableAction(()=>setEditorData(editorHeadings,editorExample));
+by('table-blank').onclick=()=>tableAction(()=>setEditorData(editorHeadings,[['','','','']]));
+function addEditorColumn(){
+  const {columns,rows}=tableDraft;
+  let suffix=columns.length+1;
+  while(columns.some(column=>column.text==='Signal '+suffix))suffix++;
+  columns.push({text:'Signal '+suffix,original:-1});
+  for(const row of rows)row.cells.push('');
+}
+by('table-column-add').onclick=()=>tableAction(()=>{
+  editorShape(tableDraft.rows.length,tableDraft.columns.length+1);addEditorColumn();renderTable();
+});
+by('table-column-remove').onclick=()=>{
+  const {columns,rows,column}=tableDraft;
+  columns.splice(column,1);
+  for(const row of rows)row.cells.splice(column,1);
+  tableDraft.column=Math.min(column,columns.length-1);renderTable();
+};
+function addEditorRow(){tableDraft.rows.push({cells:tableDraft.columns.map(()=>''),original:-1});}
+by('table-row-add').onclick=()=>tableAction(()=>{
+  editorShape(tableDraft.rows.length+1,tableDraft.columns.length);addEditorRow();
+  tableDraft.page=Math.floor((tableDraft.rows.length-1)/editorLimit.page);renderTable();
+});
+by('table-grid').onpaste=event=>{
+  const target=event.target,text=event.clipboardData.getData('text/plain');
+  if(target.dataset.row===undefined||!/[\t\r\n,]/.test(text))return;
+  event.preventDefault();
+  tableAction(()=>{
+    const pasted=readDelimited(text), row=Number(target.dataset.row), col=Number(target.dataset.column);
+    if(!pasted.length)throw Error('The clipboard contains no rows.');
+    const width=pasted.reduce((max,values)=>Math.max(max,values.length),0);
+    editorShape(row+pasted.length,col+width);
+    while(tableDraft.columns.length<col+width)addEditorColumn();
+    while(tableDraft.rows.length<row+pasted.length)addEditorRow();
+    pasted.forEach((cells,i)=>cells.forEach((value,j)=>{tableDraft.rows[row+i].cells[col+j]=value;}));
+    renderTable();
+    by('table-grid').querySelector('[data-row="'+row+'"][data-column="'+col+'"]')?.focus();
+  });
+};
+by('table-paste-apply').onclick=()=>tableAction(()=>{
+  const rows=readDelimited(by('table-paste').value);
+  if(!rows.length||rows.some(row=>row.length!==rows[0].length))throw Error('Paste a rectangular CSV or spreadsheet range.');
+  const headings=by('table-paste-headings').checked?rows.shift():
+    Array.from({length:rows[0].length},(_,index)=>editorHeadings[index]??'Signal '+(index+1));
+  setEditorData(headings,rows);
+});
+function editedCapture(data,draft,rows){
+  const {source,columns}=draft;
+  const originals=columns.some(column=>column.original>=0);
+  const remap=old=>old<0?-1:columns.findIndex(column=>originals?
+    column.original===old:column.text.trim()===source.data.header[old]);
+  const rowMap=new Map(rows.filter(row=>row.original>=0).map((row,index)=>[row.original,index]));
+  const next=defaultMapping(data);
+  const saved={...saveCapture(source),text:data.originalText,name:data.name,editable:true};
+  for(const key of ['time','sp','pv','cv','marker','note']){
+    const column=remap(source.mapping[key]);
+    if(column>=0)next[key]=column;
+  }
+  if(next.time>=0&&next.time===remap(source.mapping.time))next.mode=source.mapping.mode;
+  saved.mapping=next;
+  saved.pidConfirmed=source.pidConfirmed&&['sp','pv','cv'].every(key=>next[key]===remap(source.mapping[key]));
+  saved.pens=source.pens.map(pen=>{
+    const column=remap(pen.column);
+    return {...pen,column,visible:column>=0&&pen.visible};
+  });
+  saved.signalUnits=Object.fromEntries(columns.flatMap((column,index)=>{
+    const old=originals?column.original:source.data.header.indexOf(column.text.trim());
+    const name=old<0?'':signalUnit(source,old);
+    return name?[[index,name]]:[];
+  }));
+  saved.pid={...source.importedPID,...source.pid};
+  saved.markers=source.markers.filter(marker=>rowMap.has(marker.index)&&
+    (['Website','Excel'].includes(marker.source)||remap(source.mapping.marker)<0&&remap(source.mapping.note)<0))
+    .map(marker=>({...marker,index:rowMap.get(marker.index),source:'Website'}));
+  saved.reference=rowMap.get(source.reference)??-1;
+  saved.playRange=source.playRange.map(index=>rowMap.get(index)??null);
+  const [result]=restoreCaptures({format:'PID-WORKSPACE',version:1,captures:[saved]});
+  const retained=result.markers;
+  delete result.markers;
+  rebuild(result,next);
+  const keys=new Set(result.markers.map(marker=>JSON.stringify([marker.index,String(marker.id),String(marker.note)])));
+  result.markers.push(...retained.filter(marker=>!keys.has(JSON.stringify([marker.index,String(marker.id),String(marker.note)]))));
+  return result;
+}
+by('table-commit').onclick=()=>tableAction(()=>{
+  const draft=tableDraft;
+  const name=by('table-name').value.trim();
+  if(!name)throw Error('Enter a capture name.');
+  if(draft.updating&&captures.some(c=>c!==draft.source&&c.data.name===name))
+    throw Error('That capture name is already in use.');
+  const rows=draft.rows.filter(row=>row.cells.some(value=>value.trim()));
+  const data=tableCSV(draft.columns.map(column=>column.text),rows.map(row=>row.cells));
+  data.name=name;
+  pausePlayback();
+  if(!draft.source){
+    selected=add(data);selected.editable=true;
+  }else{
+    const result=editedCapture(data,draft,rows);
+    if(draft.updating){
+      const index=captures.indexOf(draft.source);
+      if(index<0)throw Error('The original table is no longer in this workspace.');
+      captures[index]=result;selected=result;
+    }else appendCaptures([result]);
+  }
+  if(!coordinates(selected,unit).length){unit='sample';by('unit').value=unit;}
+  fit();renderPanels();
+  by('table-dialog').close();closeWorkspace();
+  status(draft.updating?'Capture updated.':'Capture created.');
+});
 for(const [id,type] of [['export-capture','capture'],['export-excel','excel'],['export-generic','annotations']])by(id).onclick=()=>{
   const c=captures.find(item=>String(item.id)===by('export-capture-choice').value);
   if(!c)return;

@@ -1,4 +1,4 @@
-import { number } from './csv.mjs';
+import { number, timestamp } from './csv.mjs';
 import {signalUnit} from './metadata.mjs';
 import { assignedLane, styles as lineStyles } from './workstation.mjs';
 
@@ -69,6 +69,20 @@ export function inspectIndex(xs, rows, target, gap, recorded) {
   if(recorded&&next>0&&next<xs.length&&(xs[next]-xs[next-1]>gap||rows[next].row!==rows[next-1].row+1))
     return {index:-1,inGap:true};
   return {index:next===xs.length||(next>0&&target-xs[next-1]<=xs[next]-target)?next-1:next,inGap:false};
+}
+
+export function chartRangeValue(value, unit, clockBase=0) {
+  if (unit!=='clock') {
+    const n=number(value);
+    return n===null||unit==='sample'&&!Number.isInteger(n)?null:n-(unit==='sample'?1:0);
+  }
+  const text=value.trim();
+  const date=/^(\d{4}-\d\d-\d\d)[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?$/i.exec(text);
+  if (!date) return null;
+  const midnight=new Date(date[1]+'T00:00:00Z');
+  if (!Number.isFinite(+midnight)||midnight.toISOString().slice(0,10)!==date[1]) return null;
+  const seconds=timestamp(text);
+  return seconds===null?null:seconds-clockBase;
 }
 
 function values(capture, column, unit) {
@@ -235,6 +249,14 @@ export function drawTrend(canvas, captures, active, viewport, unit, cursor, mode
     const px=x(boundary);
     ctx.setLineDash([7,4]);gridLine(px,top,px,bottom,color('accent'));ctx.setLineDash([]);
     tick(i?'End':'Start',px+(i?-5:5),top+12,i?'right':'left',color('accent'));
+  }
+  for(const [i,position] of (options.measurement??[]).entries()){
+    if(!Number.isFinite(position)||position<start||position>end)continue;
+    const px=x(position), ink=color(i?'measuring-b':'measuring-a');
+    ctx.setLineDash(i?[6,3]:[]);
+    gridLine(px,top,px,bottom,ink);
+    ctx.setLineDash([]);
+    tick(i?'B':'A',px+(i?5:-5),top+12,i?'left':'right',ink);
   }
   if(cursor!==null&&cursor>=start&&cursor<=end){
     ctx.setLineDash([4,3]);gridLine(x(cursor),top,x(cursor),bottom,color('text'));ctx.setLineDash([]);

@@ -166,7 +166,17 @@ label.inline input[type=checkbox]{width:auto;flex:none}
 .axis button[data-applied="true"]{border-color:var(--accent);color:var(--accent)}
 .mapping-tools{margin:10px 0}
 dialog#mapping-dialog{resize:both;overflow:auto;max-width:96vw;max-height:92vh;min-width:min(360px,95vw)}
-#mapping-dialog h2{cursor:move;touch-action:none;user-select:none;flex:1}
+#mapping-dialog h2,.editor-dialog h2{cursor:move;touch-action:none;user-select:none;flex:1}
+.editor-dialog{width:min(940px,94vw);height:min(680px,90vh);resize:both;overflow:auto;min-width:min(345px,94vw);max-width:96vw;max-height:92vh}
+.editable-grid{overflow:auto;max-height:46vh;border:1px solid var(--line);margin-block:9px}
+.editable-grid thead{position:sticky;top:0;z-index:1;background:var(--panel)}
+.editable-grid td,.editable-grid th{padding:3px;white-space:nowrap}
+.editable-grid th span{margin-inline:5px}
+.editable-grid input{min-width:110px;width:100%;border-radius:2px;font-family:var(--code)}
+.editable-grid td:first-of-type input,.editable-grid thead th:nth-child(2) input{min-width:205px}
+.chart-surface{position:relative;--measuring-a:#0080c6;--measuring-b:#a343ad}
+.measurement{position:absolute;right:8px;bottom:45px;z-index:2;width:max-content;max-width:calc(100% - 16px);max-height:48%;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+.measurement td,.measurement th{padding:3px 6px}
 dialog.mapping-expanded{width:min(1060px,96vw);max-height:92vh}
 .mapping-preview{max-height:200px}
 .mapping-preview table{min-width:100%;width:100%}

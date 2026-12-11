@@ -11,8 +11,13 @@
 <main class="release-notes">
 <p><a href="./">Back to the workstation</a></p>
 <h1>PID Analysis Workstation</h1>
-<h2>Web V1.1</h2>
+<h2>Web V1.2</h2>
 <p>Trend and compare historical CSV captures, inspect recorded samples and markers, and compare PID metrics in your browser. New workspaces start empty. Load Demo Data provides synthetic examples.</p>
+<ul>
+<li><strong>Measure</strong> on the chart toolbar enables A and B. Drag either line or choose Place A or Place B and click the chart. The readout shows each visible capture's nearest valid recorded samples, pen values and B − A differences. Gaps have no sample value. Clear removes both positions, and Measure turns the tool off.</li>
+<li><strong>Range</strong> sets the visible window without changing analysis scope. Enter calendar date and time, elapsed seconds or sample numbers. Calendar ranges use the selected visible capture as the time reference for the aligned chart. The range form displays UTC and accepts explicit timezone offsets. Source timestamps retain their original text.</li>
+<li><strong>Workspace → Create Table</strong> creates an editable capture. Edit cells, add or remove rows and columns, paste spreadsheet ranges, or load CSV and TSV text. Use Edit selected table to update a user-created dataset. Use Make editable copy to work from a recording while preserving its original. The editor supports 20,000 samples and 64 columns. PID Capture CSV and Workspace JSON preserve editability.</li>
+</ul>
 <p>Export one capture and its settings in a single PID Capture CSV. Workspace replacement asks for confirmation. Append Capture from JSON adds a capture from a one-capture Excel companion file. View raw data opens a read-only, paged copy view.</p>
 <h2 id="getting-started">Getting started</h2>
 <p>Use Import CSV to load a file, or copy a range including headings in Excel and paste it into Paste Data. Imported captures append. Column Mapping associates source headings with time, annotation or PID analysis roles. Pen Configuration controls the displayed labels independently. General-purpose trends need no PID roles.</p>

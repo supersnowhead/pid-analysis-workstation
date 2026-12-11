@@ -53,6 +53,11 @@ export function decode(token) {
 }
 
 const tags = { HEAD: 17, TAG: 17, UNIT: 17, INFO: 7, AXIS: 8, ROW: 17 };
+export function readDelimited(text) {
+  const firstLine=text.trimStart().split(/\r?\n/,1)[0];
+  const separators=firstLine.replace(/"(?:[^"]|"")*"/g,'');
+  return readCSV(text,separators.split('\t').length>separators.split(',').length?'\t':',');
+}
 export function readCaptureCSV(text) {
   if (!/^\uFEFF?PIDCAPTURE,/.test(text)) return null;
   const rows = readCSV(text);
@@ -73,9 +78,7 @@ export function writeCaptureCSV(saved) {
 }
 
 export function importCSV(text, name = 'Untitled capture') {
-  const firstLine = text.trimStart().split(/\r?\n/, 1)[0];
-  const separators = firstLine.replace(/"(?:[^"]|"")*"/g, '');
-  const rows = readCSV(text, separators.split('\t').length > separators.split(',').length ? '\t' : ',');
+  const rows = readDelimited(text);
   if (!rows.length) throw Error('The file contains no samples.');
   if (rows[0][0] !== 'PIDV11DATA') {
     const width = rows[0].length;
@@ -161,8 +164,28 @@ export function timestamp(value, mode = 'auto') {
   if (/^\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?)?$/.test(text))
     text = text.replace(' ', 'T') + (text.length > 10 ? 'Z' : '');
   if (!/^\d{4}-\d\d-\d\d|^\d{1,2}\/\d{1,2}\/\d{4}/.test(text)) return null;
-  const ms = Date.parse(text);
-  return Number.isFinite(ms) ? ms / 1000 : null;
+  const fraction = /(:\d{2})\.(\d+)(?=Z$|[+-]\d\d:?\d\d$|$)/i.exec(text);
+  const ms = Date.parse(fraction ? text.slice(0,fraction.index)+fraction[1]+text.slice(fraction.index+fraction[0].length) : text);
+  return Number.isFinite(ms) ? ms / 1000 + (fraction ? Number('0.'+fraction[2]) : 0) : null;
+}
+
+export function tableCSV(headings, rows) {
+  const names=headings.map(value=>value.trim());
+  if(names.length<1||names.some(name=>!name)||new Set(names.map(name=>name.toLowerCase())).size!==names.length)
+    throw Error('Give each column a unique, nonempty heading.');
+  if(!rows.length||rows.some(row=>row.length!==names.length))
+    throw Error('Enter at least one sample with the same number of cells as the headings.');
+  const encode=row=>row.map(value=>'"'+String(value??'').replaceAll('"','""')+'"').join(',');
+  const text=[encode(names),...rows.map(encode)].join('\r\n')+'\r\n';
+  const data=importCSV(text);
+  const mapping=defaultMapping(data);
+  if(data.epoch||data.headerless||data.header.length!==names.length)
+    throw Error('Use descriptive column headings.');
+  if(!data.rows.some(row=>row.some((value,column)=>column!==mapping.time&&number(value)!==null)))
+    throw Error('Enter a numeric value in at least one signal column.');
+  if(mapping.time>=0&&data.rows.some(row=>row[mapping.time].trim()&&timestamp(row[mapping.time])===null))
+    throw Error('Correct invalid timestamps or rename the time column to treat it as an ordinary signal.');
+  return data;
 }
 
 export function defaultMapping(dataset) {
