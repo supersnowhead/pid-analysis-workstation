@@ -1,4 +1,4 @@
-import { importCSV, defaultMapping, number } from './csv.mjs';
+import { importCSV, defaultMapping, number, readCaptureCSV, writeCaptureCSV } from './csv.mjs';
 import { analyze } from './analysis.mjs';
 import { coordinates, timeline, drawTrend, lowerBound, offset, label, inspectIndex } from './chart.mjs';
 import { assignedLane, exportAnnotated, sampleModel, signalKey, styles, nextMarkerId, markerIdentifier, analysisMapping } from './workstation.mjs';
@@ -125,7 +125,11 @@ function add(data, variant) {
 }
 
 function importText(text, name) {
-  selected = add(importCSV(text, name));
+  const saved = readCaptureCSV(text);
+  if (saved) {
+    const [capture] = restoreCaptures({format:'PID-WORKSPACE',version:1,captures:[saved]});
+    appendCaptures([capture]);
+  } else selected = add(importCSV(text, name));
   if (!selected.quality.recorded.length) {
     unit = 'sample';
     by('unit').value = unit;
@@ -465,7 +469,8 @@ function renderMarkers() {
   by('add-marker').disabled=!c;
   by('reference').textContent=(!comparison?'Show at least two captures to compare. ': '')+
     (c?.reference>=0?'Reference at sample '+(c.reference+1):'Reference at recording start');
-  by('export-excel').disabled=!selected?.data.epoch;by('export-generic').disabled=by('export-config').disabled=!selected;
+  by('open-export').disabled=!captures.length;
+  by('open-raw').disabled=!selected;
 }
 function renderPanels() {
   by('capture-title').textContent=selected?captureName(selected):'Trend comparison';
@@ -548,11 +553,35 @@ by('files').onchange=event=>{importFiles([...event.target.files]);event.target.v
 by('drop').ondragover=event=>event.preventDefault();
 by('drop').ondrop=event=>{event.preventDefault();importFiles([...event.dataTransfer.files]);};
 by('paste').onclick=()=>{by('paste-error').textContent='';by('paste-dialog').showModal();by('clipboard').focus();};
+by('paste-example').onclick=()=>{
+  by('clipboard').value='Timestamp,SP,PV,CV\n2026-01-15 09:00:00.000Z,50,48.2,35\n2026-01-15 09:00:00.500Z,50,48.8,36';
+  by('paste-error').textContent='';
+};
+by('paste-clear').onclick=()=>{by('clipboard').value='';by('paste-error').textContent='';by('clipboard').focus();};
 by('paste-submit').onclick=()=>{
   try { const text=by('clipboard').value; by('paste-dialog').close(); importText(text,'Pasted capture '+(serial+1)); by('clipboard').value=''; }
   catch(error) { by('paste-dialog').showModal();by('paste-error').textContent=error.message; }
 };
 by('mapping').onclick=by('configure-pid').onclick=openMapping;
+const mappingDialog=by('mapping-dialog');
+const mappingTitle=mappingDialog.querySelector('h2');
+let mappingDrag;
+mappingTitle.onpointerdown=event=>{
+  if(event.button!==0)return;
+  const rect=mappingDialog.getBoundingClientRect();
+  mappingDrag={x:event.clientX-rect.left,y:event.clientY-rect.top};
+  mappingTitle.setPointerCapture(event.pointerId);
+};
+mappingTitle.onpointermove=event=>{
+  if(!mappingDrag)return;
+  const left=clamp(0,event.clientX-mappingDrag.x,Math.max(0,innerWidth-mappingDialog.offsetWidth));
+  const top=clamp(0,event.clientY-mappingDrag.y,Math.max(0,innerHeight-mappingDialog.offsetHeight));
+  Object.assign(mappingDialog.style,{margin:'0',left:left+'px',top:top+'px'});
+};
+mappingTitle.onlostpointercapture=()=>{mappingDrag=null;};
+mappingDialog.onclose=()=>{
+  for(const property of ['margin','left','top'])mappingDialog.style.removeProperty(property);
+};
 by('mapping-expand').onclick=event=>{
   const expanded=by('mapping-dialog').classList.toggle('mapping-expanded');
   event.target.textContent=expanded?'Restore size':'Expand';
@@ -647,6 +676,21 @@ function renderQuality(){
     }
     const explanation='Median of positive intervals between adjacent valid timestamps. At least two intervals are required.';
     node.append(el('dt','Observed interval',{title:explanation}),el('dd',q.nominal===null?'Unknown':label(q.nominal,6)+' s median',{title:explanation}));
+    const rate=number(metadataValue(c,'rate'));
+    const seconds=value=>value===null?'Unknown':label(value,6)+' s';
+    const frequency=value=>value===null?'Unknown':label(value,4)+' Hz';
+    const expected=rate>0?1/rate:q.nominal;
+    const excess=expected===null?null:q.issues.gaps.reduce((total,row)=>total+Math.max(0,q.rows[row].time-q.rows[row-1].time-expected),0);
+    const missed=rate>0?q.issues.gaps.reduce((total,row)=>total+Math.max(0,Math.round((q.rows[row].time-q.rows[row-1].time)*rate)-1),0):null;
+    for(const [title,value] of [
+      ['Nominal recording rate',frequency(rate>0?rate:null)],
+      ['Effective recorded frequency',frequency(q.effectiveRate)],
+      ['Recorded time span',seconds(q.duration)],
+      ['Gap threshold',seconds(Number.isFinite(q.gap)?q.gap:null)],
+      ['Longest detected gap',seconds(q.gaps?q.longestGap:null)],
+      ['Estimated missing time in detected gaps',seconds(excess)],
+      ['Estimated missed samples in detected gaps',missed??'Unknown'],
+    ])node.append(el('dt',title),el('dd',String(value)));
   }
   picker.value=qualityRows[prior]?.length?prior:[...picker.options].find(o=>!o.disabled)?.value??'';
   updateQualityNav();
@@ -1062,21 +1106,23 @@ for(const [side,key,sign] of [['left','hideLeft',1],['right','hideRight',-1]]){
     applyLayout();savePreferences();
   };
 }
-function workspace(){
-  return {format:'PID-WORKSPACE',version:1, layout:{...preferences},unit,view,cursor,selected:captures.indexOf(selected),notes,
-    analysis:Object.fromEntries(['scope','band','cv-min','cv-max'].map(id=>[id,by(id).value])),
-    captures:captures.map(c=>({
+function saveCapture(c){
+  return {
       text:c.data.originalText,name:c.data.name,id:c.id,visible:c.visible,mapping:c.mapping,
       interval:c.interval,intervalMode:c.intervalMode,manualInterval:c.manualInterval,pidConfirmed:c.pidConfirmed,reference:c.reference,pens:c.pens,axes:c.axes,lanes:c.lanes,pid:c.pid,pidOrigins:c.pidOrigins,signalUnits:c.signalUnits,playRange:c.playRange,markers:c.markers
-    }))};
+  };
 }
-function applyWorkspace(record){
+function workspace(){
+  return {format:'PID-WORKSPACE',version:1, layout:{...preferences},unit,view,cursor,selected:captures.indexOf(selected),notes,
+    analysis:Object.fromEntries(['scope','band','cv-min','cv-max'].map(id=>[id,by(id).value])), captures:captures.map(saveCapture)};
+}
+function restoreCaptures(record){
   if(record?.format!=='PID-WORKSPACE'||record.version!==1||!Array.isArray(record.captures))
     throw Error('Choose a supported PID workspace file.');
   const num=(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max;
   const integer=(n,min,max)=>Number.isInteger(n)&&num(n,min,max);
   const ids=new Set();
-  const restored=record.captures.map(saved=>{
+  return record.captures.map(saved=>{
     if(!saved||typeof saved.text!=='string'||typeof saved.name!=='string'||!integer(saved.id,1,Number.MAX_SAFE_INTEGER)||ids.has(saved.id))
       throw Error('Workspace capture is invalid.');
     ids.add(saved.id);
@@ -1109,6 +1155,23 @@ function applyWorkspace(record){
       pid:Object.fromEntries(pidFields.filter(([key])=>typeof saved.pid?.[key]==='string').map(([key])=>[key,saved.pid[key].slice(0,key==='engineerNotes'?4000:120)]))}
     rebuild(c,mapping);c.markers=saved.markers;return c;
   });
+}
+function appendCaptures(restored){
+  for(const c of restored){
+    const base=c.data.name;
+    let suffix=2;
+    while(captures.some(existing=>existing.data.name===c.data.name)) {
+      c.data.name=base+' ('+suffix+')';
+      suffix++;
+    }
+    c.id=++serial;
+    c.color=palette[(serial-1)%palette.length];
+    c.dash=[[],[7,4],[2,4],[10,3,2,3]][(serial-1)%4];
+    captures.push(c);
+  }
+  selected=restored.at(-1)??selected;
+}
+function applyWorkspace(record, restored=restoreCaptures(record)){
   pausePlayback();captures.splice(0,captures.length,...restored);
   serial=captures.reduce((id,c)=>Math.max(id,c.id),0);
   selected=captures[record.selected]??captures.at(-1)??null;
@@ -1183,18 +1246,33 @@ by('downloads').onclick=()=>by('download-dialog').showModal();
 by('palette-default').onchange=event=>{preferences.palette=event.target.value;setTheme(preferences.theme);renderPens();updateTrend();};
 by('save-workspace').onclick=()=>download(JSON.stringify(workspace()),'pid-workspace.json','application/json');
 by('open-workspace').onclick=()=>by('workspace-file').click();
+by('append-workspace').onclick=()=>by('workspace-append-file').click();
+const hasWorkspaceContent=()=>captures.length>0||notes.trim().length>0;
 by('workspace-file').onchange=async event=>{
   const [file]=event.target.files;event.target.value='';
   if(!file)return;
   try{
     const record=JSON.parse(await file.text());
-    applyWorkspace(record);closeWorkspace();storeSession();status('Workspace restored.');
+    const restored=restoreCaptures(record);
+    if(hasWorkspaceContent()&&!confirm('Replace the active workspace? Save it first if needed.'))return;
+    applyWorkspace(record,restored);closeWorkspace();storeSession();status('Workspace restored.');
+  }catch(error){by('workspace-error').textContent=error.message;}
+};
+by('workspace-append-file').onchange=async event=>{
+  const [file]=event.target.files;event.target.value='';
+  if(!file)return;
+  try{
+    const restored=restoreCaptures(JSON.parse(await file.text()));
+    if(restored.length!==1)throw Error('Append Capture accepts a workspace containing exactly one capture.');
+    appendCaptures(restored);fit();renderPanels();closeWorkspace();storeSession();status('Capture appended.');
   }catch(error){by('workspace-error').textContent=error.message;}
 };
 function wipe(clearPreferences){
   clearTimeout(saveTimer);saveTimer=null;sessionReady=false;pausePlayback();
   captures.length=0;selected=null;serial=0;notes='';by('engineer-notes').value='';by('clipboard').value='';
   cursor=null;unit='elapsed';by('unit').value=unit;playStart=null;markerEdit=null;hoverPoint=null;
+  by('scope').selectedIndex=0;
+  for(const id of ['band','cv-min','cv-max'])by(id).value=by(id).defaultValue;
   for(const id of ['marker-id','marker-note','marker-sample'])by(id).value='';
   for(const id of ['map-fields','print-details','floating-inspector'])by(id).replaceChildren();
   by('marker-error').textContent=by('paste-error').textContent=by('workspace-error').textContent='';
@@ -1205,7 +1283,7 @@ function wipe(clearPreferences){
   fit();renderPanels();closeWorkspace();
 }
 by('new-workspace').onclick=()=>{
-  if(captures.length&&!confirm('Start a new workspace and replace the active session? Save it first if needed.'))return;
+  if(hasWorkspaceContent()&&!confirm('Start a new workspace and replace the active session? Save it first if needed.'))return;
   wipe(false);sessionReady=true;storeSession();status('New workspace.');
 };
 by('clear-local').onclick=async()=>{
@@ -1220,15 +1298,46 @@ by('clear-local').onclick=async()=>{
   catch{status('Browser session storage could not be cleared.',true);}
   finally{sessionReady=true;}
 };
-for(const [id,excel] of [['export-excel',true],['export-generic',false]])by(id).onclick=()=>{
-  if(!selected)return;
-  try{download(exportAnnotated(selected,excel),selected.data.name.replace(/[^\p{L}\p{N}._ -]/gu,'_')+(excel?'-excel':'-annotations')+'.csv','text/csv');}
-  catch(error){by('workspace-error').textContent=error.message;}
+by('open-export').onclick=()=>{
+  const picker=by('export-capture-choice');
+  picker.replaceChildren(...captures.map(c=>option(c.id,c.data.name)));
+  picker.value=selected?.id??captures[0].id;
+  by('export-error').textContent='';
+  by('export-dialog').showModal();
 };
-by('export-config').onclick=()=>{
-  const c=selected;if(!c)return;
-  download(JSON.stringify({format:'PID-CAPTURE-CONFIGURATION',version:1,capture:c.data.name,imported:c.importedPID,entered:c.pid,
-    signalUnits:c.data.header.map((name,column)=>({column:column+1,name,units:signalUnit(c,column),source:Object.hasOwn(c.signalUnits,column)?'Web':signalUnit(c,column)?'Excel':null}))},null,2),'pid-configuration.json','application/json');
+by('export-capture-choice').onchange=()=>{by('export-error').textContent='';};
+let rawCapture=null;
+function rawPage(first){
+  const {data}=rawCapture;
+  const start=Number.isFinite(first)?clamp(0,Math.trunc(first),data.rows.length-1):0;
+  const end=Math.min(start+200,data.rows.length);
+  const csv=rows=>rows.map(row=>row.map(cell=>'"'+String(cell??'').replaceAll('"','""')+'"').join(',')).join('\n');
+  by('raw-first').value=start+1;
+  by('raw-first').max=data.rows.length;
+  by('raw-count').textContent='Samples '+(start+1)+'–'+end+' of '+data.rows.length;
+  by('raw-data').value=csv([data.header,...(data.typedRows??data.rows).slice(start,end)]);
+  by('raw-data').scrollTop=0;
+  by('raw-back').disabled=!start;
+  by('raw-next').disabled=end===data.rows.length;
+}
+by('open-raw').onclick=()=>{
+  rawCapture=selected;
+  by('raw-title').textContent='Raw data · '+selected.data.name;
+  rawPage(0);
+  by('raw-dialog').showModal();
+};
+by('raw-first').onchange=()=>rawPage(by('raw-first').valueAsNumber-1);
+by('raw-back').onclick=()=>rawPage(by('raw-first').valueAsNumber-201);
+by('raw-next').onclick=()=>rawPage(by('raw-first').valueAsNumber+199);
+by('raw-dialog').onclose=()=>{rawCapture=null;by('raw-data').value='';};
+for(const [id,type] of [['export-capture','capture'],['export-excel','excel'],['export-generic','annotations']])by(id).onclick=()=>{
+  const c=captures.find(item=>String(item.id)===by('export-capture-choice').value);
+  if(!c)return;
+  try{
+    const text=type==='capture'?writeCaptureCSV(saveCapture(c)):exportAnnotated(c,type==='excel');
+    download(text,c.data.name.replace(/[^\p{L}\p{N}._ -]/gu,'_')+'-'+type+'.csv','text/csv');
+    by('export-error').textContent='';
+  }catch(error){by('export-error').textContent=error.message;}
 };
 by('engineer-notes').oninput=event=>{notes=event.target.value;scheduleSave();};
 function printReport(){

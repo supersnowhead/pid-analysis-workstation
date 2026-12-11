@@ -53,6 +53,25 @@ export function decode(token) {
 }
 
 const tags = { HEAD: 17, TAG: 17, UNIT: 17, INFO: 7, AXIS: 8, ROW: 17 };
+export function readCaptureCSV(text) {
+  if (!/^\uFEFF?PIDCAPTURE,/.test(text)) return null;
+  const rows = readCSV(text);
+  if (rows.length !== 3 || rows[0].join(',') !== 'PIDCAPTURE,1' ||
+      rows[1][0] !== 'SOURCE' || rows[1].length !== 2 ||
+      rows[2][0] !== 'SETTINGS' || rows[2].length !== 2)
+    throw Error('Invalid or unsupported PID Capture CSV.');
+  let saved;
+  try { saved = JSON.parse(rows[2][1]); } catch { throw Error('Invalid PID Capture settings.'); }
+  if (!saved || typeof saved.name !== 'string') throw Error('Invalid PID Capture settings.');
+  return {...saved, text: rows[1][1]};
+}
+
+export function writeCaptureCSV(saved) {
+  const {text, ...settings} = saved;
+  const quote = value => '"' + value.replaceAll('"', '""') + '"';
+  return 'PIDCAPTURE,1\r\nSOURCE,' + quote(text) + '\r\nSETTINGS,' + quote(JSON.stringify(settings)) + '\r\n';
+}
+
 export function importCSV(text, name = 'Untitled capture') {
   const firstLine = text.trimStart().split(/\r?\n/, 1)[0];
   const separators = firstLine.replace(/"(?:[^"]|"")*"/g, '');

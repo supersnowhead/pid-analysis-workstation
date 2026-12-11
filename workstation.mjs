@@ -30,7 +30,10 @@ export function sampleModel(data, mapping) {
   if (gap!==Infinity) for (let i=1;i<rows.length;i++) if(rows[i].time-rows[i-1].time>gap) issues.gaps.push(i);
   const gaps=issues.gaps.length;
   const recorded = rows.filter(s => Number.isFinite(s.time)).sort((a,b) => a.time-b.time || a.row-b.row);
-  return {rows, recorded, gap, nominal, gaps, duplicates, reversed, missing, invalid, issues};
+  const duration = recorded.length >= 2 ? recorded.at(-1).time-recorded[0].time : null;
+  const longestGap = issues.gaps.reduce((max,row)=>Math.max(max,rows[row].time-rows[row-1].time),0);
+  const effectiveRate = duration > 0 && !duplicates && !reversed ? (recorded.length-1)/duration : null;
+  return {rows, recorded, gap, nominal, gaps, duplicates, reversed, missing, invalid, issues, duration, longestGap, effectiveRate};
 }
 
 export function signalKey(c, pen) {

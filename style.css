@@ -165,6 +165,8 @@ label.inline input[type=checkbox]{width:auto;flex:none}
 .pen-row{grid-template-columns:27px 56px minmax(68px,1fr) minmax(74px,1.1fr) minmax(47px,.55fr) 43px minmax(56px,.62fr) minmax(58px,.62fr)}
 .axis button[data-applied="true"]{border-color:var(--accent);color:var(--accent)}
 .mapping-tools{margin:10px 0}
+dialog#mapping-dialog{resize:both;overflow:auto;max-width:96vw;max-height:92vh;min-width:min(360px,95vw)}
+#mapping-dialog h2{cursor:move;touch-action:none;user-select:none;flex:1}
 dialog.mapping-expanded{width:min(1060px,96vw);max-height:92vh}
 .mapping-preview{max-height:200px}
 .mapping-preview table{min-width:100%;width:100%}
