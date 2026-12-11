@@ -245,7 +245,7 @@ function playbackSpan(ref){
   return Number.isFinite(first)&&Number.isFinite(last)?quickDuration(first,last,'recorded'):quickDuration(a,b,'sample');
 }
 function recordedLabel(c,sample) {
-  if (!Number.isFinite(sample.time)) return '—';
+  if (!Number.isFinite(sample.time)) return 'Unavailable';
   const raw=c.data.rows[sample.row][c.mapping.time];
   const stamp=excelClock(c)?formatClock(sample.time,false):null;
   return stamp?stamp+' (Excel clock)':String(raw).replace(/(:\d{2})\.(\d+)/,(_,time,fraction)=>time+(fraction.replace(/0+$/,'')?'.'+fraction.replace(/0+$/,''):''));
@@ -280,10 +280,10 @@ function renderCursor() {
   for(const [c,{sample,inGap}] of entries){
     const row=body.insertRow(), source=sample?c.data.rows[sample.row]:[];
     const indexed=columns.get(c);
-    row.append(el('th',captureName(c),{scope:'row'}),el('td',sample?'#'+(sample.row+1):'—'),el('td',sample?recordedLabel(c,sample):inGap?'Recording gap':'—'));
+    row.append(el('th',captureName(c),{scope:'row'}),el('td',sample?'#'+(sample.row+1):'Unavailable'),el('td',sample?recordedLabel(c,sample):inGap?'Recording gap':'Unavailable'));
     for(const [signal] of ordered){
       const pen=indexed.get(signal);
-      const value=el('td',sample&&pen?label(number(source[pen.column])??NaN):'—');
+      const value=el('td',sample&&pen?label(number(source[pen.column])??NaN):'Unavailable');
       if(sample&&pen)value.prepend(penSwatch(c,pen,'inspector-swatch'));
       row.append(value);
     }
@@ -323,7 +323,7 @@ function renderLegend(){
     groupUnits.get(group).add(signalUnit(c,pen.column)||'units unspecified');
   }
   const groups=[...groupUnits].map(([group,units])=>(mode()==='stack'?'Lane '+(group+1):group?'Right':'Left')+
-    (units.size>1?' — Mixed units ('+[...units].join(' / ')+')':' — '+[...units][0]));
+    (units.size>1?' axis: Mixed units ('+[...units].join(' / ')+')':' axis: '+[...units][0]));
   const descriptions={
     sample:'Sample Number is the sequential recorded position.',
     clock:'Calendar time places captures at their recorded dates. Use elapsed time to compare aligned captures.',
@@ -336,12 +336,13 @@ function renderLegend(){
   const note=by('scale-note');if(note.textContent!==message)note.textContent=message;
   by('unit').title=descriptions[unit];
 }
-by('chart-info').onclick=event=>{
+function showChartDetails(show){
   const note=by('scale-note');
-  note.hidden=!note.hidden;
-  event.currentTarget.textContent=note.hidden?'Show Chart Details':'Hide Chart Details';
-  event.currentTarget.setAttribute('aria-expanded',String(!note.hidden));
-};
+  note.hidden=!show;
+  by('chart-info').textContent=show?'Hide Chart Details':'Show Chart Details';
+  by('chart-info').setAttribute('aria-expanded',String(show));
+}
+by('chart-info').onclick=()=>showChartDetails(by('scale-note').hidden);
 
 function renderMetrics() {
   const metrics = by('metrics');
@@ -461,7 +462,7 @@ function renderPens() {
       const label=el('label',text);label.append(input);return label;
     };
     const preset=el('select',undefined,{'aria-label':side+' preset'});
-    preset.append(option('','Custom'),...['100','60','200'].map(n=>option(n,'0–'+n)));
+    preset.append(option('','Custom'),...['100','60','200'].map(n=>option(n,'0 to '+n)));
     const apply=el('button','Apply',{'aria-label':'Apply '+side+' scale'});
     const enable=()=>{
       const manual=type.value==='manual';
@@ -537,7 +538,7 @@ function renderMarkers() {
 }
 function renderPanels() {
   for(const [id,title] of [['pen-heading','Pen configuration'],['quality-heading','Data quality'],['pid-heading','PID Configuration & Test Information']])
-    by(id).textContent=title+(selected?' — '+selected.data.name:'');
+    {by(id).textContent=title+(selected?': '+selected.data.name:'');by(id).title=selected?.data.name??'';}
   by('mapping').disabled=!selected;
   qualityPointer=null;
   renderCaptures();renderPens();renderMarkers();renderQuality();renderPID();updateTrend(true);
@@ -545,7 +546,7 @@ function renderPanels() {
 function openMapping() {
   if (!selected) return;
   const c=selected, panel=by('map-fields');
-  by('mapping-title').textContent='Column mapping — '+c.data.name;
+  by('mapping-title').textContent='Column mapping: '+c.data.name;
   panel.replaceChildren();
   const fields = {};
   for (const [key,text] of [['time','Timestamp'],['sp','Setpoint'],['pv','Process value'],['cv','Controller output'],['marker','Marker number'],['note','Marker description']]) {
@@ -564,7 +565,7 @@ function openMapping() {
       if(col<0)continue;
       const th=el('th',input.getAttribute('aria-label'),{scope:'row'});
       body.insertRow().append(th,el('td',columnName(c.data,col)),
-        el('td',c.data.rows.slice(0,3).map(sample=>String(sample[col]??'—').slice(0,65)).join(' / ')));
+        el('td',c.data.rows.slice(0,3).map(sample=>String(sample[col]??'Unavailable').slice(0,65)).join(' / ')));
     }
     preview.replaceChildren(el('p','Preview of the selected source columns from the first three recorded rows.',{class:'meta'}),table);
   };
@@ -689,7 +690,38 @@ function formatClock(seconds,zone=true){
   const digits=String(micros%1e6).padStart(6,'0').replace(/0+$/,'');
   return Number.isFinite(+stamp)?stamp.toISOString().slice(0,19).replace('T',' ')+(digits?'.'+digits:'')+(zone?'Z':''):'';
 }
+let timePickerTarget=null;
+function dismissTimePicker(returnFocus=false){
+  by('range-clock-picker').hidden=true;
+  if(timePickerTarget){
+    const button=by('range-'+timePickerTarget+'-pick');
+    button.setAttribute('aria-expanded','false');
+    if(returnFocus)button.focus();
+  }
+  timePickerTarget=null;
+}
+for(const [part,size] of [['hour',24],['minute',60],['second',60]])
+  by('range-'+part).replaceChildren(...Array.from({length:size},(_,i)=>option(String(i).padStart(2,'0'),String(i).padStart(2,'0'))));
+for(const edge of ['start','end'])by('range-'+edge+'-pick').onclick=()=>{
+  dismissTimePicker();timePickerTarget=edge;
+  const parts=/(?:^|T| )(\d\d):(\d\d)(?::(\d\d))?/.exec(by('range-'+edge).value);
+  ['hour','minute','second'].forEach((part,i)=>{by('range-'+part).value=parts?.[i+1]??'00';});
+  by('range-clock-title').textContent=edge==='start'?'Pick start time':'Pick end time';
+  by('range-clock-picker').hidden=false;by('range-'+edge+'-pick').setAttribute('aria-expanded','true');by('range-hour').focus();
+};
+by('range-use-time').onclick=()=>{
+  if(!timePickerTarget)return;
+  const field=by('range-'+timePickerTarget);
+  const enteredDate=/^\d{4}-\d\d-\d\d(?=[T ])/.exec(field.value.trim());
+  if(enteredDate)by('range-'+timePickerTarget+'-date').value=enteredDate[0];
+  const offset=/(Z|[+-]\d\d:?\d\d)$/i.exec(field.value)?.[0]??'';
+  field.value=['hour','minute','second'].map(part=>by('range-'+part).value).join(':')+offset;
+  dismissTimePicker(true);
+};
+by('range-cancel-time').onclick=()=>dismissTimePicker(true);
+by('range-dialog').addEventListener('close',()=>dismissTimePicker());
 function fillRange(requested){
+  dismissTimePicker();
   const axis=by('range-unit').value;
   const extent=fullRange(axis);
   const [start,end]=requested??(axis===unit?view:extent)??[0,1];
@@ -701,7 +733,7 @@ function fillRange(requested){
     const field=by('range-'+name), date=by('range-'+name+'-date');
     const showDate=axis==='clock';
     by('range-'+name+'-calendar').hidden=!showDate;
-    if(showDate)field.setAttribute('list','range-time-options');else field.removeAttribute('list');
+    by('range-'+name+'-pick').hidden=!showDate;
     by('range-'+name+'-label').textContent=(name==='start'?'Start':'End')+(showDate?' time':'');
     field.inputMode=axis==='sample'?'numeric':'text';
     field.value=display(value);
@@ -712,11 +744,10 @@ function fillRange(requested){
     }
     rangeDefaults.push({value,text:field.value,date:date.value});
   }
-  by('range-reference').textContent='Chart reference — '+ref.data.name;
+  by('range-reference').textContent='Chart reference: '+ref.data.name;
   by('range-extent').textContent='Combined displayed extent: '+extent.map(display).join(' to ');
   const span=(c)=>{const xs=coordinates(c,axis),shift=offset(c,axis);return [xs[0]-shift,xs.at(-1)-shift].map(display).join(' to ');};
-  by('range-availability').replaceChildren(...activeCaptures(axis).map(c=>el('li',c.data.name+(c===ref?' (reference)':'')+' — '+span(c))));
-  by('range-time-options').replaceChildren(...(axis==='clock'?[...new Set(extent.map(value=>display(value).split(' ')[1]))].map(time=>option(time,time)):[]));
+  by('range-availability').replaceChildren(...activeCaptures(axis).map(c=>el('li',c.data.name+(c===ref?' (reference)':'')+': '+span(c))));
   by('range-current').disabled=axis!==unit;
   const durations=axis==='sample'?[[100,'100 samples'],[500,'500 samples'],[1000,'1,000 samples'],[5000,'5,000 samples']]:
     [[300,'5 minutes'],[900,'15 minutes'],[1800,'30 minutes'],[3600,'hour']];
@@ -725,7 +756,7 @@ function fillRange(requested){
   by('range-last-label').hidden=!shortcuts.length;
   by('range-last').replaceChildren(option('','Choose duration'),...shortcuts.map(([seconds,text])=>option(seconds,text)));
   by('range-help').textContent=axis==='clock'?
-    'Type, paste or choose a suggested time in HH:mm:ss. Fractional seconds and explicit offsets are supported. '+(neutral?'This reference uses a timezone-neutral Excel clock.':'Unqualified times use the UTC chart clock.'):
+    'Type or paste a time, or use Pick time to select hours, minutes and seconds. Typed fractions and explicit offsets are supported. '+(neutral?'This reference uses a timezone-neutral Excel clock.':'Unqualified times use the UTC chart clock.'):
     axis==='sample'?'Enter whole, one-based sample numbers. Fractions do not identify a sample.':
     'Enter '+(axis==='estimated'?'estimated':'recorded')+' elapsed time as HH:mm:ss.sss or seconds. Hours may exceed 24.';
   by('range-error').textContent='';
@@ -923,7 +954,7 @@ function renderMeasurement(){
   const [a,b]=measurement;
   const ref=chartReference();
   const sampleAt=value=>ref&&Number.isFinite(value)?captureInspection(ref,value,false).sample:null;
-  const axisLabel=value=>!Number.isFinite(value)?'—':unit==='sample'?
+  const axisLabel=value=>!Number.isFinite(value)?'Unavailable':unit==='sample'?
     (sampleAt(value)?'Sample '+(sampleAt(value).row+1):'Unavailable sample'):
     unit==='clock'&&Number.isFinite(clockBase())?formatClock(clockBase()+value,!excelClock(ref)):
     label(value,6)+(unit==='estimated'?' s estimated':' s recorded elapsed');
@@ -941,10 +972,10 @@ function renderMeasurement(){
   for(const c of activeCaptures().filter(item=>!hiddenMeasurements.has('capture:'+item.id))){
     const [left,right]=measurement.map(value=>captureInspection(c,value,false));
     const sampleLabel=({sample,inGap})=>sample?(Number.isFinite(sample.time)?recordedLabel(c,sample):
-      '#'+(sample.row+1)+(unit==='estimated'?' · estimated time':'')):inGap?'Recording gap':'—';
+      '#'+(sample.row+1)+(unit==='estimated'?' · estimated time':'')):inGap?'Recording gap':'Unavailable';
     const stamp=el('tr');
     const delta=Number.isFinite(left.sample?.time)&&Number.isFinite(right.sample?.time)?
-      label(right.sample.time-left.sample.time,6)+' s recorded':'—';
+      label(right.sample.time-left.sample.time,6)+' s recorded':'Unavailable';
     const sampleDelta=left.sample&&right.sample?' · '+(right.sample.row-left.sample.row)+' samples':'';
     stamp.append(el('th',c.data.name,{scope:'row'}),el('td',sampleLabel(left)),el('td',sampleLabel(right)),el('td',delta+sampleDelta));
     body.append(stamp);
@@ -954,7 +985,7 @@ function renderMeasurement(){
       const y=right.sample?number(c.data.rows[right.sample.row][pen.column]):null;
       const row=el('tr');
       row.append(el('th',pen.name+(signalUnit(c,pen.column)?' ['+signalUnit(c,pen.column)+']':''),{scope:'row'}),el('td',label(x,8)),el('td',label(y,8)),
-        el('td',x===null||y===null?'—':label(y-x,8)));
+        el('td',x===null||y===null?'Unavailable':label(y-x,8)));
       body.append(row);
     }
   }
@@ -1256,7 +1287,7 @@ function renderPlayback(){
   by('menu-align').disabled=!selectedPoint||captures.filter(c=>c.visible).length<2;
   if(by('alignment').value==='cursor')by('align').disabled=!selectedPoint||captures.filter(c=>c.visible).length<2;
   by('play-reset').disabled=start===null&&end===null;
-  const next=usable?'Samples '+(start===null?'1':start+1)+'–'+(end===null?c.index.length:end+1):'Select a visible capture';
+  const next=usable?'Samples '+(start===null?'1':start+1)+' to '+(end===null?c.index.length:end+1):'Select a visible capture';
   if(by('play-range').textContent!==next)by('play-range').textContent=next;
 }
 for(const [key,index] of [['play-set-start',0],['play-set-end',1]])by(key).onclick=()=>{
@@ -1424,6 +1455,19 @@ function applyLayout(){
   updateTrend();
 }
 by('toggle-playback').onclick=()=>{preferences.hidePlayback=!preferences.hidePlayback;applyLayout();savePreferences();};
+by('panel-visibility').onchange=event=>{
+  const action=event.target.value;event.target.value='';
+  if(action==='collapse'){
+    for(const id of sectionIds)if(id!=='section-captures')by(id).open=false;
+    return;
+  }
+  if(action==='hide'||action==='show'){
+    const hide=action==='hide';
+    preferences.hideLeft=preferences.hideRight=preferences.hidePlayback=hide;
+    by('section-pens').hidden=by('section-inspector').hidden=hide;
+    showChartDetails(!hide);applyLayout();savePreferences();
+  }
+};
 const initialOpen=id=>id==='section-captures';
 for(const id of sectionIds)by(id).ontoggle=()=>{
   const open=by(id).open;
@@ -1760,7 +1804,7 @@ function rawPage(first){
   const csv=rows=>rows.map(row=>row.map(cell=>'"'+String(cell??'').replaceAll('"','""')+'"').join(',')).join('\n');
   by('raw-first').value=start+1;
   by('raw-first').max=data.rows.length;
-  by('raw-count').textContent='Samples '+(start+1)+'–'+end+' of '+data.rows.length;
+  by('raw-count').textContent='Samples '+(start+1)+' to '+end+' of '+data.rows.length;
   by('raw-data').value=csv([data.header,...(data.typedRows??data.rows).slice(start,end)]);
   by('raw-data').scrollTop=0;
   by('raw-back').disabled=!start;
@@ -1898,7 +1942,7 @@ function renderTable(){
     body.append(row);
   }
   header.append(labels);grid.replaceChildren(header,body);
-  by('table-page').textContent='Samples '+(start+1)+'–'+end+' of '+rows.length;
+  by('table-page').textContent='Samples '+(start+1)+' to '+end+' of '+rows.length;
   by('table-prev').disabled=!page;
   by('table-next').disabled=end===rows.length;
   by('table-column-remove').disabled=columns.length===1;
@@ -1909,7 +1953,7 @@ function openTable(source=null){
     const updating=source?.editable===true;
     tableDraft={source,updating,undo:[],redo:[]};
     setEditorData(source?.data.header??editorHeadings,source?.data.rows??editorExample,!!source);
-    by('table-title').textContent=updating?'Edit Table — '+source.data.name:source?'Make Editable Copy — '+source.data.name:'Create Table';
+    by('table-title').textContent=updating?'Edit Table: '+source.data.name:source?'Make Editable Copy: '+source.data.name:'Create Table';
     by('table-name').value=updating?source.data.name:source?source.data.name.slice(0,114)+' copy':'New capture';
     by('table-commit').textContent=updating?'Update Capture':'Create Capture';
     by('table-error').textContent='';

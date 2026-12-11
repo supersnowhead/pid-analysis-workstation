@@ -46,13 +46,13 @@ export const offset = (capture, unit) => {
 };
 const formatters = new Map();
 export const label = (value, digits = 3) => {
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return 'Unavailable';
   if (!formatters.has(digits)) formatters.set(digits,new Intl.NumberFormat('en',{maximumFractionDigits:digits}));
   return formatters.get(digits).format(value);
 };
 
 export function formatDuration(seconds, tickInterval=1) {
-  if (!Number.isFinite(seconds)) return '—';
+  if (!Number.isFinite(seconds)) return 'Unavailable';
   const digits=tickInterval>=5?0:Number.isInteger(tickInterval)&&tickInterval>=1?0:Math.min(6,Math.max(3,Math.ceil(-Math.log10(tickInterval))+1));
   const resolution=10**digits;
   const rounded=Math.round((Math.abs(seconds)+Number.EPSILON)*resolution);

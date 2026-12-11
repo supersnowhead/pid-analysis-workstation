@@ -183,6 +183,11 @@ dialog#mapping-dialog{resize:both;overflow:auto;max-width:96vw;max-height:92vh;m
 .measurement-title button{padding:2px 7px}
 .chart-header{padding:6px 10px;gap:6px}
 .chart-reference{white-space:nowrap}
+#quality-heading,#pen-heading,#pid-heading{max-inline-size:100%;overflow-wrap:anywhere;white-space:normal}
+.range-time-entry{display:flex;align-items:end;gap:6px}
+.range-time-entry label{flex:1;min-width:0}
+.range-time-entry input{width:100%}
+#range-clock-picker{margin-block:8px;border:1px solid var(--line)}
 .chart-reference select{max-width:min(190px,48vw)}
 .measure-tools{display:inline-flex;align-items:center;gap:4px}
 .measure-tools button[hidden]{display:inline-block;visibility:hidden;pointer-events:none}
