@@ -229,9 +229,11 @@ function measurementSpan(ref){
   const [a,b]=measurement;
   if(unit==='estimated')return quickDuration(a,b,'estimated');
   if(unit==='sample'){
-    const [first,last]=measurement.map(point=>ref&&captureInspection(ref,point,false).sample);
+    const capture=[ref,...activeCaptures()].filter(Boolean).find(c=>measurement.every(point=>captureInspection(c,point,false).sample));
+    if(!capture)return 'Sample endpoints unavailable';
+    const [first,last]=measurement.map(point=>captureInspection(capture,point,false).sample);
     if(Number.isFinite(first?.time)&&Number.isFinite(last?.time))return quickDuration(first.time,last.time,'recorded');
-    return quickDuration(first?.row??a,last?.row??b,'sample');
+    return quickDuration(first.row,last.row,'sample');
   }
   return quickDuration(a,b,'recorded axis');
 }
@@ -245,8 +247,8 @@ function playbackSpan(ref){
 function recordedLabel(c,sample) {
   if (!Number.isFinite(sample.time)) return '—';
   const raw=c.data.rows[sample.row][c.mapping.time];
-  const stamp=(c.data.epoch||['1900','1904'].includes(c.mapping.mode))?formatClock(sample.time):null;
-  return stamp?stamp.replace('Z',' (Excel clock)'):String(raw);
+  const stamp=excelClock(c)?formatClock(sample.time,false):null;
+  return stamp?stamp+' (Excel clock)':String(raw).replace(/(:\d{2})\.(\d+)/,(_,time,fraction)=>time+(fraction.replace(/0+$/,'')?'.'+fraction.replace(/0+$/,''):''));
 }
 function renderCursor() {
   const panel = by('cursor'), floating=by('floating-inspector');
@@ -257,19 +259,27 @@ function renderCursor() {
     return;
   }
   const entries=activeCaptures().map(c=>[c,captureInspection(c)]);
-  const ref=chartReference();
   const signals=new Map();
-  const key=(c,p)=>mode()==='stack'&&assignedLane(c,p,ref)>=0?'lane:'+assignedLane(c,p,ref):signalKey(c,p)||c.id+':'+p.column;
   const pens=c=>c.pens.filter(p=>p.visible&&p.column>=0);
-  for (const [c] of [...entries].sort(([a],[b])=>Number(b===ref)-Number(a===ref)))
-    for(const p of pens(c)) if((mode()!=='stack'||assignedLane(c,p,ref)>=0)&&!signals.has(key(c,p)))signals.set(key(c,p),p.name);
-  const ordered=[...signals].sort(([a],[b])=>mode()==='stack'&&a.startsWith('lane:')&&b.startsWith('lane:')?Number(a.slice(5))-Number(b.slice(5)):0);
+  const indexedPens=c=>{
+    const result=new Map(),occurrences=new Map();
+    for(const pen of pens(c)){
+      const key=signalKey(c,pen)||c.id+':'+pen.column;
+      const ordinal=(occurrences.get(key)??0)+1;
+      occurrences.set(key,ordinal);result.set(JSON.stringify([key,ordinal]),pen);
+    }
+    return result;
+  };
+  const columns=new Map(entries.map(([c])=>[c,indexedPens(c)]));
+  for(const indexed of columns.values())for(const [key,pen] of indexed)
+    if(!signals.has(key))signals.set(key,pen.name);
+  const ordered=[...signals];
   const table=el('table'), head=table.createTHead().insertRow();
-  for(const title of ['Capture','Sample','Recorded time',...ordered.map(([key,title])=>key.startsWith('lane:')?'L'+(Number(key.slice(5))+1)+' '+title:title)])head.append(el('th',title,{scope:'col'}));
+  for(const title of ['Capture','Sample','Recorded time',...signals.values()])head.append(el('th',title,{scope:'col'}));
   const body=table.createTBody();
   for(const [c,{sample,inGap}] of entries){
     const row=body.insertRow(), source=sample?c.data.rows[sample.row]:[];
-    const indexed=new Map(pens(c).map(p=>[key(c,p),p]));
+    const indexed=columns.get(c);
     row.append(el('th',captureName(c),{scope:'row'}),el('td',sample?'#'+(sample.row+1):'—'),el('td',sample?recordedLabel(c,sample):inGap?'Recording gap':'—'));
     for(const [signal] of ordered){
       const pen=indexed.get(signal);
@@ -526,6 +536,8 @@ function renderMarkers() {
   by('edit-table').textContent=selected?.editable?'Edit selected table':'Make editable copy';
 }
 function renderPanels() {
+  for(const [id,title] of [['pen-heading','Pen configuration'],['quality-heading','Data quality'],['pid-heading','PID Configuration & Test Information']])
+    by(id).textContent=title+(selected?' — '+selected.data.name:'');
   by('mapping').disabled=!selected;
   qualityPointer=null;
   renderCaptures();renderPens();renderMarkers();renderQuality();renderPID();updateTrend(true);
@@ -533,6 +545,7 @@ function renderPanels() {
 function openMapping() {
   if (!selected) return;
   const c=selected, panel=by('map-fields');
+  by('mapping-title').textContent='Column mapping — '+c.data.name;
   panel.replaceChildren();
   const fields = {};
   for (const [key,text] of [['time','Timestamp'],['sp','Setpoint'],['pv','Process value'],['cv','Controller output'],['marker','Marker number'],['note','Marker description']]) {
@@ -668,47 +681,57 @@ by('unit').onchange=event=>{
 by('full').onclick=fit;
 const clockBase=()=>activeCaptures('clock').length?0:NaN;
 let rangeDefaults=[];
-function formatClock(seconds){
+const excelClock=c=>!!c&&(!!c.data.epoch||['1900','1904'].includes(c.mapping.mode));
+function formatClock(seconds,zone=true){
   const whole=Math.floor(seconds);
   const micros=Math.round((seconds-whole)*1e6);
   const stamp=new Date((whole+Math.floor(micros/1e6))*1000);
-  return Number.isFinite(+stamp)?stamp.toISOString().slice(0,19).replace('T',' ')+'.'+String(micros%1e6).padStart(6,'0')+'Z':'';
+  const digits=String(micros%1e6).padStart(6,'0').replace(/0+$/,'');
+  return Number.isFinite(+stamp)?stamp.toISOString().slice(0,19).replace('T',' ')+(digits?'.'+digits:'')+(zone?'Z':''):'';
 }
 function fillRange(requested){
   const axis=by('range-unit').value;
   const extent=fullRange(axis);
   const [start,end]=requested??(axis===unit?view:extent)??[0,1];
-  const display=value=>axis==='clock'?formatClock(value):
+  const ref=chartReference(axis),neutral=excelClock(ref);
+  const display=value=>axis==='clock'?formatClock(value,!neutral):
     axis==='sample'?String(Math.round(value)+1):formatDuration(value,.1).replace('−','-');
   rangeDefaults=[];
   for(const [name,value] of [['start',start],['end',end]]){
-    const field=by('range-'+name), date=by('range-'+name+'-date'),picker=by('range-'+name+'-picker');
+    const field=by('range-'+name), date=by('range-'+name+'-date');
     const showDate=axis==='clock';
-    by('range-'+name+'-calendar').hidden=by('range-'+name+'-picker-label').hidden=!showDate;
+    by('range-'+name+'-calendar').hidden=!showDate;
+    if(showDate)field.setAttribute('list','range-time-options');else field.removeAttribute('list');
     by('range-'+name+'-label').textContent=(name==='start'?'Start':'End')+(showDate?' time':'');
     field.inputMode=axis==='sample'?'numeric':'text';
     field.value=display(value);
     if(showDate){
       const [day,clock]=field.value.split(' ');
       date.value=day;date.min=formatClock(extent[0]).slice(0,10);date.max=formatClock(extent[1]).slice(0,10);
-      field.value=clock;picker.value=clock.slice(0,12);
+      field.value=clock;
     }
     rangeDefaults.push({value,text:field.value,date:date.value});
   }
-  by('range-extent').textContent='Available: '+extent.map(display).join(' to ')+' · '+activeCaptures(axis).map(c=>c.data.name).join(', ');
+  by('range-reference').textContent='Chart reference — '+ref.data.name;
+  by('range-extent').textContent='Combined displayed extent: '+extent.map(display).join(' to ');
+  const span=(c)=>{const xs=coordinates(c,axis),shift=offset(c,axis);return [xs[0]-shift,xs.at(-1)-shift].map(display).join(' to ');};
+  by('range-availability').replaceChildren(...activeCaptures(axis).map(c=>el('li',c.data.name+(c===ref?' (reference)':'')+' — '+span(c))));
+  by('range-time-options').replaceChildren(...(axis==='clock'?[...new Set(extent.map(value=>display(value).split(' ')[1]))].map(time=>option(time,time)):[]));
   by('range-current').disabled=axis!==unit;
-  const shortcuts=[[300,'Last 5 minutes'],[900,'Last 15 minutes'],[1800,'Last 30 minutes'],[3600,'Last hour']]
-    .filter(([seconds])=>axis!=='sample'&&extent[1]-extent[0]>=seconds);
+  const durations=axis==='sample'?[[100,'100 samples'],[500,'500 samples'],[1000,'1,000 samples'],[5000,'5,000 samples']]:
+    [[300,'5 minutes'],[900,'15 minutes'],[1800,'30 minutes'],[3600,'hour']];
+  const shortcuts=durations.map(([size,title])=>[size-(axis==='sample'?1:0),title])
+    .filter(([size])=>extent[1]-extent[0]>=size).flatMap(([size,title])=>[[size,'First '+title],[-size,'Last '+title]]);
   by('range-last-label').hidden=!shortcuts.length;
   by('range-last').replaceChildren(option('','Choose duration'),...shortcuts.map(([seconds,text])=>option(seconds,text)));
   by('range-help').textContent=axis==='clock'?
-    'Reference: '+chartReference('clock').data.name+'. Pick a date and time or type HH:mm:ss.sss. UTC is used for dated text with no offset. Excel clocks are timezone-neutral.':
+    'Type, paste or choose a suggested time in HH:mm:ss. Fractional seconds and explicit offsets are supported. '+(neutral?'This reference uses a timezone-neutral Excel clock.':'Unqualified times use the UTC chart clock.'):
     axis==='sample'?'Enter whole, one-based sample numbers. Fractions do not identify a sample.':
     'Enter '+(axis==='estimated'?'estimated':'recorded')+' elapsed time as HH:mm:ss.sss or seconds. Hours may exceed 24.';
   by('range-error').textContent='';
 }
 by('open-range').onclick=()=>{
-  const modes={clock:'Recorded date and time',elapsed:'Recorded elapsed seconds',estimated:'Estimated elapsed seconds',sample:'Sample numbers'};
+  const modes={sample:'Sample numbers',clock:'Recorded date and time',elapsed:'Recorded elapsed seconds',estimated:'Estimated elapsed seconds'};
   const options=Object.entries(modes).filter(([axis])=>axis==='clock'?Number.isFinite(clockBase()):activeCaptures(axis).length);
   if(!options.length){status('Import or create a capture before setting a viewing range.',true);return;}
   by('range-unit').replaceChildren(...options.map(([axis,title])=>option(axis,title)));
@@ -720,11 +743,9 @@ by('range-current').onclick=()=>fillRange(view);
 by('range-full').onclick=()=>fillRange(fullRange(by('range-unit').value));
 by('range-last').onchange=event=>{
   if(event.target.value){
-    const end=fullRange(by('range-unit').value)[1];fillRange([end-Number(event.target.value),end]);
+    const [start,end]=fullRange(by('range-unit').value),size=Number(event.target.value);
+    fillRange(size>0?[start,start+size]:[end+size,end]);
   }
-};
-for(const name of ['start','end'])by('range-'+name+'-picker').onchange=event=>{
-  by('range-'+name).value=event.target.value;
 };
 by('apply-range').onclick=()=>{
   const axis=by('range-unit').value;
@@ -790,13 +811,15 @@ by('measure').onclick=()=>{
   by('measure').setAttribute('aria-pressed',String(!!measurement));
   updateTrend();
 };
-by('measurement-details').onclick=()=>{
+function setMeasurementDetails(open){
   const panel=by('measurement');
-  panel.hidden=!panel.hidden;
+  panel.hidden=!open;
   if(panel.hidden){measuringCursor=null;canvas.classList.remove('placing-measurement');}
   by('measurement-details').setAttribute('aria-expanded',String(!panel.hidden));
   updateTrend();
-};
+}
+by('measurement-details').onclick=()=>setMeasurementDetails(by('measurement').hidden);
+by('measurement-close').onclick=()=>{setMeasurementDetails(false);by('measurement-details').focus();};
 for(const [i,id] of ['place-a','place-b'].entries())by(id).onclick=()=>{
   measuringCursor=measuringCursor===i?null:i;renderMeasurement();
 };
@@ -884,16 +907,28 @@ measurementHandle.onpointermove=event=>{
   Object.assign(measurementPanel.style,{right:'auto',bottom:'auto',left:left+'px',top:top+'px'});
 };
 measurementHandle.onlostpointercapture=()=>{measurementGrab=null;};
+new ResizeObserver(()=>{
+  if(measurementPanel.hidden||!measurementPanel.style.left)return;
+  const area=measurementPanel.parentElement;
+  for(const [side,available,size] of [['left',area.clientWidth,measurementPanel.offsetWidth],['top',area.clientHeight,measurementPanel.offsetHeight]]){
+    const position=Number.parseFloat(measurementPanel.style[side]);
+    const clamped=clamp(0,position,Math.max(0,available-size));
+    if(position!==clamped)measurementPanel.style[side]=clamped+'px';
+  }
+}).observe(measurementPanel.parentElement);
 function renderMeasurement(){
   if(!measurement||by('measurement').hidden){queueMeasurementStatistics();return;}
   renderMeasurementPens();queueMeasurementStatistics();
   const panel=by('measurement-values');
   const [a,b]=measurement;
-  const axisLabel=value=>!Number.isFinite(value)?'—':unit==='sample'?'Sample '+label(value+1,2):
-    unit==='clock'&&Number.isFinite(clockBase())?formatClock(clockBase()+value):
+  const ref=chartReference();
+  const sampleAt=value=>ref&&Number.isFinite(value)?captureInspection(ref,value,false).sample:null;
+  const axisLabel=value=>!Number.isFinite(value)?'—':unit==='sample'?
+    (sampleAt(value)?'Sample '+(sampleAt(value).row+1):'Unavailable sample'):
+    unit==='clock'&&Number.isFinite(clockBase())?formatClock(clockBase()+value,!excelClock(ref)):
     label(value,6)+(unit==='estimated'?' s estimated':' s recorded elapsed');
   panel.replaceChildren(el('p','A '+axisLabel(a)+' · B '+axisLabel(b)+
-    (a!==null&&b!==null?' · Δ '+label(b-a,6)+(unit==='sample'?' samples':' s'):''),{class:'meta'}));
+    (a!==null&&b!==null?(unit==='sample'?(sampleAt(a)&&sampleAt(b)?' · Δ '+(sampleAt(b).row-sampleAt(a).row)+' samples':''):' · Δ '+label(b-a,6)+' s'):''),{class:'meta'}));
   if(measurementFractions&&by('measurement-lock').checked)
     panel.append(el('p','View anchor locks screen-relative spacing. Zoom changes the measured interval.',{class:'meta'}));
   if(measuringCursor!==null)panel.prepend(el('p','Click the chart to place cursor '+(measuringCursor===0?'A':'B')+'.',{class:'meta',role:'status'}));
@@ -1325,7 +1360,7 @@ by('chart-mode').onchange=()=>{renderPens();savePreferences();updateTrend(true);
 const previewBuild=document.documentElement.dataset.preview==='v1.3';
 const storageSuffix=previewBuild?'-preview-v1.3':'';
 const PREF_KEY='pid-workstation-preferences-v1'+storageSuffix;
-const sectionIds=['section-captures','section-alignment','section-markers','section-quality','section-analysis','pid-settings','pid-compare'];
+const sectionIds=['section-captures','section-alignment','section-markers','section-quality','section-analysis','pid-settings','pid-compare','section-inspector','section-pens'];
 const gridDefaults={majorV:{show:true,count:0},minorV:{show:false,count:2},majorH:{show:true,count:0},minorH:{show:false,count:2}};
 const gridLabels={majorV:'Major vertical',minorV:'Minor vertical',majorH:'Major horizontal',minorH:'Minor horizontal'};
 const defaults={theme:'dark',left:222,right:265,hideLeft:false,hideRight:false,hidePlayback:false,floating:false,mode:'overlay',palette:'adaptive',sections:{},grid:structuredClone(gridDefaults)};
@@ -1389,7 +1424,7 @@ function applyLayout(){
   updateTrend();
 }
 by('toggle-playback').onclick=()=>{preferences.hidePlayback=!preferences.hidePlayback;applyLayout();savePreferences();};
-const initialOpen=id=>!['pid-settings','pid-compare'].includes(id);
+const initialOpen=id=>id==='section-captures';
 for(const id of sectionIds)by(id).ontoggle=()=>{
   const open=by(id).open;
   if(open===(preferences.sections[id]??initialOpen(id)))return;
@@ -1674,6 +1709,11 @@ function wipe(clearPreferences){
     preferences=cleanPreferences(null);applyPreferences();
     try{localStorage.removeItem(PREF_KEY);}catch{}
   }
+  else{
+    preferences.sections={};
+    for(const id of sectionIds)by(id).open=initialOpen(id);
+    savePreferences();
+  }
   fit();renderPanels();closeWorkspace();
 }
 by('new-workspace').onclick=()=>{
@@ -1869,7 +1909,7 @@ function openTable(source=null){
     const updating=source?.editable===true;
     tableDraft={source,updating,undo:[],redo:[]};
     setEditorData(source?.data.header??editorHeadings,source?.data.rows??editorExample,!!source);
-    by('table-title').textContent=updating?'Edit Table':source?'Make Editable Copy':'Create Table';
+    by('table-title').textContent=updating?'Edit Table — '+source.data.name:source?'Make Editable Copy — '+source.data.name:'Create Table';
     by('table-name').value=updating?source.data.name:source?source.data.name.slice(0,114)+' copy':'New capture';
     by('table-commit').textContent=updating?'Update Capture':'Create Capture';
     by('table-error').textContent='';

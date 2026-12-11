@@ -216,7 +216,7 @@ export function drawTrend(canvas, captures, active, viewport, unit, cursor, mode
     if(stamp&&Number.isFinite(+stamp)){
       const iso=stamp.toISOString();
       tick(iso.slice(0,10),x(t),bottom+14,'center');
-      tick(iso.slice(11,interval<1?23:19),x(t),bottom+28,'center');
+      tick(iso.slice(11,interval<1?23:19).replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1'),x(t),bottom+28,'center');
     }else tick(unit==='sample'?label(t+1,0):formatDuration(t,interval),x(t),bottom+20,'center');
   }
   const xlabel={sample:'Sample Number',elapsed:'Recorded Elapsed Time (hh:mm:ss)',estimated:'Estimated Elapsed Time (hh:mm:ss)',

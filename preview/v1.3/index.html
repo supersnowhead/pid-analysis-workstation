@@ -20,17 +20,17 @@
     <div id="captures"></div>
     </details>
     <div class="panel-divider"></div>
-    <details id="section-alignment" open><summary>Alignment</summary>
+    <details id="section-alignment"><summary>Alignment</summary>
     <label>Reference for selected capture<select id="alignment"><option value="start">Recording start</option><option value="cursor">Chart cursor</option><option value="marker">Marker</option><option value="manual">Sample number</option></select></label>
     <label id="marker-align-label" hidden>Reference marker<select id="marker-align"></select></label>
     <label id="manual-align-label" hidden>Sample number<input id="manual-align" type="number" min="1" step="1" value="1"></label>
     <button class="wide" id="align">Set reference</button>
     <p class="meta" id="reference"></p></details>
     <div class="panel-divider"></div>
-    <details id="section-markers" open><summary>Markers <span id="marker-count"></span></summary>
+    <details id="section-markers"><summary>Markers <span id="marker-count"></span></summary>
     <div id="markers"></div><button class="wide" id="add-marker">Add marker at cursor</button></details>
     <div class="panel-divider"></div>
-    <details id="section-quality" open><summary>Data quality</summary><dl id="quality"></dl>
+    <details id="section-quality"><summary id="quality-heading">Data quality</summary><dl id="quality"></dl>
     <label>Estimated recording interval<select id="interval-mode"><option value="auto">Auto (detected)</option><option value="manual">Manual</option></select></label>
     <label>Manual interval (seconds)<input id="interval" type="number" min="0.000001" step="any"></label>
     <button class="wide" id="accept-interval">Use manual interval</button><p class="meta" id="interval-state"></p>
@@ -41,14 +41,14 @@
   <div id="resize-left" class="splitter" role="separator" tabindex="0" aria-label="Resize captures" aria-orientation="vertical"></div>
   <section class="middle">
     <section class="trend" id="trend-panel">
-      <div class="chart-header"><div><h1 id="capture-title">Trend comparison</h1><label class="inline">Chart reference <select id="chart-reference" aria-label="Chart reference"></select></label></div>
-        <div class="chart-actions"><button id="measurement-details" type="button" aria-expanded="false" hidden>Measure details</button><select id="unit" aria-label="Horizontal axis"><option value="elapsed">Recorded Elapsed Time</option><option value="sample">Sample Number</option><option value="clock">Recorded Date &amp; Time</option><option value="estimated">Estimated Elapsed Time</option></select>
-          <button id="zoom-in" aria-label="Zoom in">＋</button><button id="zoom-out" aria-label="Zoom out">−</button><button id="full">Fit</button><button id="measure" aria-pressed="false">Measure</button><button id="open-range">Range</button><select id="chart-mode" aria-label="Chart display"><option value="overlay">Overlay</option><option value="stack">Stacked</option></select><button id="chart-settings">Grid</button><label class="inline chart-inspector-toggle"><input type="checkbox" id="floating">Floating inspector</label><button id="fullscreen">Fullscreen</button></div></div>
+      <div class="chart-header"><div><h1 id="capture-title">Trend comparison</h1><label class="inline chart-reference" title="Sets the shared scales, Stacked lanes and playback capture. Calendar positions and available extent use displayed captures.">Chart Ref. <select id="chart-reference" aria-label="Chart reference"></select></label></div>
+        <div class="chart-actions"><select id="unit" aria-label="Horizontal axis"><option value="sample">Sample Number</option><option value="clock">Recorded Date &amp; Time</option><option value="elapsed" selected>Recorded Elapsed Time</option><option value="estimated">Estimated Elapsed Time</option></select>
+          <button id="zoom-in" aria-label="Zoom in">＋</button><button id="zoom-out" aria-label="Zoom out">−</button><button id="full">Fit</button><span class="measure-tools"><button id="measure" aria-pressed="false">Measure</button><button id="measurement-details" type="button" aria-expanded="false" aria-controls="measurement" hidden>Details</button></span><button id="open-range">Range</button><select id="chart-mode" aria-label="Chart display"><option value="overlay">Overlay</option><option value="stack">Stacked</option></select><button id="chart-settings">Grid</button><label class="inline chart-inspector-toggle"><input type="checkbox" id="floating">Floating inspector</label><button id="fullscreen">Fullscreen</button></div></div>
       <div class="chart-surface"><canvas tabindex="0" id="trend" aria-label="Interactive trend chart. Drag to pan, scroll to zoom, or use the controls."></canvas>
         <section id="measurement" class="measurement" aria-label="Chart measurement" hidden>
-          <h2 class="measurement-handle">Measurement window</h2>
+          <div class="measurement-title"><h2 class="measurement-handle">Measurement window</h2><button type="button" id="measurement-close" aria-label="Close measurement details">×</button></div>
           <div class="menu-actions"><button id="place-a" aria-pressed="false">Place A</button><button id="place-b" aria-pressed="false">Place B</button><button id="clear-measurement">Clear</button></div>
-          <div class="menu-actions"><label>Anchor <select id="measurement-anchor"><option value="data">Data</option><option value="view">View</option></select></label><label class="inline"><input type="checkbox" id="measurement-lock">Lock A–B spacing</label><button id="measurement-back" aria-label="Move measurement window backward">‹</button><button id="measurement-next" aria-label="Move measurement window forward">›</button></div>
+          <div class="menu-actions"><label>Anchor <select id="measurement-anchor" title="Data keeps endpoints on recorded coordinates. View keeps positions on screen as you pan or zoom."><option value="data">Data</option><option value="view">View</option></select></label><label class="inline"><input type="checkbox" id="measurement-lock">Lock A–B spacing</label><button id="measurement-back" aria-label="Move measurement window backward">‹</button><button id="measurement-next" aria-label="Move measurement window forward">›</button></div>
           <details><summary>Pens</summary><div id="measurement-pens"></div></details>
           <details open><summary>Endpoint details</summary><div id="measurement-values"></div></details>
           <details id="measurement-stats"><summary>Window statistics</summary><div id="measurement-stat-values"></div></details>
@@ -66,18 +66,18 @@
         <span id="play-status" role="status"></span>
       </div>
       <div id="scale-note" class="scale-note" hidden></div>
-      <div class="cursor" id="cursor"></div><div id="floating-inspector" hidden></div>
+      <details id="section-inspector"><summary>Stationary inspector</summary><div class="cursor" id="cursor"></div></details><div id="floating-inspector" hidden></div>
       <p class="status" id="status" role="status"></p>
     </section>
-    <section class="pens">
-      <div class="section-heading"><h2>Pen configuration</h2><button id="mapping">Column mapping</button></div>
+    <details class="pens" id="section-pens"><summary id="pen-heading">Pen configuration</summary>
+      <div class="section-heading"><button id="mapping">Column mapping</button></div>
       <p class="meta pen-help">Display labels appear in the legend. Source columns supply the original recorded values.</p><div class="pen-grid" id="pen-grid"></div>
       <div id="axis-settings" class="axis-settings"></div>
     </section>
   </section>
   <div id="resize-right" class="splitter" role="separator" tabindex="0" aria-label="Resize analysis" aria-orientation="vertical"></div>
   <aside class="analysis" id="analysis-panel">
-    <details id="section-analysis" open><summary><h2>PID analysis</h2></summary>
+    <details id="section-analysis"><summary><h2>PID analysis</h2></summary>
       <div class="analysis-controls">
         <label>Scope<select id="scope"><option value="whole">Whole capture</option><option value="window">Visible chart window</option></select></label>
         <label>Error band<input id="band" type="number" min="0" value="2" step="any"></label>
@@ -88,7 +88,7 @@
       <p class="meta" id="metric-explanation"></p><button class="wide" id="configure-pid">Review PID roles</button>
 
     </details>
-    <details id="pid-settings"><summary>PID Configuration &amp; Test Information <button type="button" id="pid-info" aria-label="About PID configuration and test information" aria-expanded="false">&#9432;</button></summary>
+    <details id="pid-settings"><summary><span id="pid-heading">PID Configuration &amp; Test Information</span> <button type="button" id="pid-info" aria-label="About PID configuration and test information" aria-expanded="false">&#9432;</button></summary>
       <p class="meta" id="pid-description" hidden>Optional information documenting the controller configuration and process conditions associated with this capture. This information helps identify, compare and document tuning attempts.</p>
       <p class="meta">Documentation only. These fields do not change analysis calculations.</p><div id="pid-fields"></div>
     </details>
@@ -98,7 +98,7 @@
   </aside>
 </main>
 <dialog id="paste-dialog"><form method="dialog"><div class="section-heading"><h2>Paste data</h2><button value="cancel">Close</button></div><label for="clipboard">Paste CSV or cells copied from a spreadsheet here</label><textarea id="clipboard" rows="12" placeholder="Timestamp,SP,PV,CV"></textarea><p class="meta">Include headings. Without timestamps, the chart uses sample numbers. <a href="./release-notes.html#getting-started" target="_blank" rel="noopener">Examples and format help</a></p><div class="menu-actions"><button type="button" id="paste-example">Load Example</button><button type="button" id="paste-clear">Clear</button><button class="primary" id="paste-submit" type="button">Import pasted data</button></div><p id="paste-error" role="alert"></p></form></dialog>
-<dialog id="mapping-dialog"><form method="dialog"><div class="section-heading"><h2>Column mapping</h2><button value="cancel">Close</button></div><p class="meta">An analysis role tells the app how to use a source column. Change chart display labels separately in Pen Configuration. Recognized export columns are suggested. General trending needs no PID mapping.</p>
+<dialog id="mapping-dialog"><form method="dialog"><div class="section-heading"><h2 id="mapping-title">Column mapping</h2><button value="cancel">Close</button></div><p class="meta">An analysis role tells the app how to use a source column. Change chart display labels separately in Pen Configuration. Recognized export columns are suggested. General trending needs no PID mapping.</p>
 <div class="compact-actions mapping-tools"><button type="button" id="mapping-expand" aria-pressed="false">Expand</button><button type="button" id="mapping-defaults">Restore detected mappings</button></div>
 <div id="map-fields"></div><label class="inline"><input id="confirm-pid" type="checkbox">Use these confirmed PID signal roles</label>
 <p role="alert" id="mapping-error"></p><button class="primary" id="apply-map" type="button">Apply mapping</button></form></dialog>
@@ -115,11 +115,11 @@
 <input id="workspace-append-file" type="file" accept=".json,application/json" hidden>
 <dialog id="workspace-replace-dialog"><form method="dialog"><div class="section-heading"><h2 id="workspace-replace-title">Replace workspace</h2></div><p id="workspace-replace-details"></p><div class="menu-actions"><button id="workspace-continue-save" type="button" class="primary">Save Workspace &amp; Continue</button><button id="workspace-continue-discard" type="button">Continue Without Saving</button><button id="workspace-continue-cancel" value="cancel" autofocus>Cancel</button></div></form></dialog><dialog id="workspace-name-dialog"><form method="dialog"><div class="section-heading"><h2>Save Workspace</h2><button value="cancel">Cancel</button></div><label>Filename<input id="workspace-name" type="text" maxlength="120"></label><p id="workspace-save-error" role="alert"></p><button id="workspace-save-file" type="button" class="primary">Download Workspace JSON</button></form></dialog>
 <dialog id="export-dialog"><form method="dialog"><div class="section-heading"><h2>Export CSV</h2><button value="cancel">Close</button></div><label>Capture<select id="export-capture-choice"></select></label><dl id="export-preview" class="download-facts"></dl><div class="menu-actions"><button type="button" id="export-capture">PID Capture CSV</button><button type="button" id="export-excel">Excel-compatible CSV</button><button type="button" id="export-generic">Generic annotated CSV</button></div><p id="export-error" role="alert"></p></form></dialog>
-<dialog id="range-dialog"><form method="dialog"><div class="section-heading"><h2>Chart viewing range</h2><button value="cancel">Close</button></div><label>Coordinate type<select id="range-unit"></select></label><p id="range-help" class="meta"></p><p id="range-extent" class="meta"></p>
-<div class="menu-actions"><button type="button" id="range-current">Current view</button><button type="button" id="range-full">Full range</button><label id="range-last-label">End of recording <select id="range-last"><option value="">Choose duration</option></select></label></div>
-<label id="range-start-calendar">Start date<input id="range-start-date" type="date"></label><label id="range-start-picker-label">Pick start time<input id="range-start-picker" type="time" step="0.001"></label><label><span id="range-start-label">Start</span><input id="range-start" type="text" required></label>
-<label id="range-end-calendar">End date<input id="range-end-date" type="date"></label><label id="range-end-picker-label">Pick end time<input id="range-end-picker" type="time" step="0.001"></label><label><span id="range-end-label">End</span><input id="range-end" type="text" required></label>
-<p id="range-error" role="alert"></p><button id="apply-range" class="primary" type="button">Apply viewing range</button></form></dialog>
+<dialog id="range-dialog"><form method="dialog"><div class="section-heading"><h2>Chart viewing range</h2><button value="cancel">Close</button></div><label>Coordinate type<select id="range-unit"></select></label><h3 id="range-reference"></h3><p id="range-extent"></p><details><summary>Capture availability and time entry</summary><p id="range-help" class="meta"></p><ul id="range-availability"></ul></details>
+<div class="menu-actions"><button type="button" id="range-current">Current view</button><button type="button" id="range-full">Full range</button><label id="range-last-label">Range shortcuts <select id="range-last"><option value="">Choose duration</option></select></label></div>
+<label id="range-start-calendar">Start date<input id="range-start-date" type="date"></label><label><span id="range-start-label">Start</span><input id="range-start" type="text" required list="range-time-options"></label>
+<label id="range-end-calendar">End date<input id="range-end-date" type="date"></label><label><span id="range-end-label">End</span><input id="range-end" type="text" required list="range-time-options"></label>
+<datalist id="range-time-options"></datalist><p id="range-error" role="alert"></p><button id="apply-range" class="primary" type="button">Apply viewing range</button></form></dialog>
 <dialog id="table-dialog" class="editor-dialog"><form method="dialog"><div class="section-heading"><h2 id="table-title">Create Table</h2><button value="cancel">Close</button></div>
 <label>Capture name<input id="table-name" type="text" maxlength="120"></label>
 <p class="meta">Edit headings and values directly. Paste a spreadsheet range into a cell to fill from that cell, or use the text importer below. Leave time blank when unknown.</p>
