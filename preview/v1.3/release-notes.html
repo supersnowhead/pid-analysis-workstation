@@ -1,0 +1,56 @@
+﻿<!doctype html>
+<html lang="en" data-preview="v1.3">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark light">
+<title>PID Analysis Workstation – Release Notes</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<p id="preview-banner"><strong>Web V1.3 owner acceptance preview</strong> · Uses separate browser storage.</p>
+<main class="release-notes">
+<p><a href="./">Back to the workstation</a></p>
+<h1>PID Analysis Workstation</h1>
+<h2>Web V1.2</h2>
+<p>Trend and compare historical CSV captures, inspect recorded samples and markers, and compare PID metrics in your browser. New workspaces start empty. Load Demo Data provides synthetic examples.</p>
+<ul>
+<li><strong>Measure</strong> on the chart toolbar enables A and B. Drag either line or choose Place A or Place B and click the chart. The readout shows each visible capture's nearest valid recorded samples, pen values and B − A differences. Gaps have no sample value. Clear removes both positions, and Measure turns the tool off.</li>
+<li><strong>Range</strong> sets the visible window without changing analysis scope. Enter calendar date and time, elapsed seconds or sample numbers. Calendar ranges use the selected visible capture as the time reference for the aligned chart. The range form displays UTC and accepts explicit timezone offsets. Source timestamps retain their original text.</li>
+<li><strong>Workspace → Create Table</strong> creates an editable capture. Edit cells, add or remove rows and columns, paste spreadsheet ranges, or load CSV and TSV text. Use Edit selected table to update a user-created dataset. Use Make editable copy to work from a recording while preserving its original. The editor supports 20,000 samples and 64 columns. PID Capture CSV and Workspace JSON preserve editability.</li>
+</ul>
+<p>Export one capture and its settings in a single PID Capture CSV. Workspace replacement asks for confirmation. Append Capture from JSON adds a capture from a one-capture Excel companion file. View raw data opens a read-only, paged copy view.</p>
+<h2 id="getting-started">Getting started</h2>
+<p>Use Import CSV to load a file, or copy a range including headings in Excel and paste it into Paste Data. Imported captures append. Column Mapping associates source headings with time, annotation or PID analysis roles. Pen Configuration controls the displayed labels independently. General-purpose trends need no PID roles.</p>
+<h3>PID CSV with recorded timestamps</h3>
+<pre>Timestamp,SP,PV,CV
+2026-01-15 09:00:00.000Z,50,48.2,35
+2026-01-15 09:00:00.500Z,50,48.8,36</pre>
+<h3>Spreadsheet tab-separated process data</h3>
+<pre>Timestamp&#9;Discharge pressure&#9;Pump current
+2026-01-15T09:00:00.125-05:00&#9;92.4&#9;18.3
+2026-01-15T09:00:00.625-05:00&#9;91.8&#9;18.6</pre>
+<h3>Sample order without timestamps</h3>
+<pre>Tank level,Valve position
+71.2,32
+72.1,34</pre>
+<p>Without timestamps choose Sample Number. Enter a known recording interval to use estimated elapsed time. A timestamp with an explicit offset or Z preserves its clock reference; an ISO timestamp without an offset is interpreted as UTC. The raw viewer retains the original strings and typed Excel tokens.</p>
+<h3>Choose an export format</h3>
+<p>PID Capture CSV uses the version marker <code>PIDCAPTURE,1</code>, a quoted <code>SOURCE</code> field with the exact original text, and a quoted <code>SETTINGS</code> field with the capture configuration. Open it in Web V1.1. Excel V12.0 cannot open this format. The separate Excel V12.0 CSV option is available for Excel-origin captures with their original timestamp mapping. It cannot represent all Web metadata. Generic annotated CSV provides a flat data table. Save Workspace retains a complete multi-capture session.</p>
+<h2>Excel PID Capture &amp; Analysis Tool V12.0</h2>
+<p>Capture and trend signals in desktop Excel, compare captures, and export CSV and a companion Web workspace. The workbook opens with a self-contained Sim profile.</p>
+<p><a href="https://github.com/supersnowhead/pid-analysis-workstation/releases/download/excel-v12.0/PID-Capture-Analysis-V12.0.xlsm">Download Excel PID Capture &amp; Analysis Tool — V12.0</a></p>
+<p>SHA-256 <code>3053a7fd97df14222c7a3640f3f5061a50eaac7e6572fb4bde45185bb633d69e</code></p>
+<h3>Recording rate and validation</h3>
+<ul>
+<li>Use 1 Hz for this initial release. Short native 1 Hz validation passed.</li>
+<li>Short native 4 Hz validation stopped cleanly and preserved all recorded data, but recorded 67 of approximately 80 expected samples.</li>
+<li>Use actual recorded timestamps when evaluating capture timing. Final endurance testing and live PLC field qualification remain outstanding.</li>
+</ul>
+<h2>Requirements and setup</h2>
+<p>Verify the download checksum. Open the workbook in Windows desktop Excel and follow your organization's VBA macro policy. Start with Sim at 1 Hz to try capture, comparison and export. Configure your own approved read-only acquisition sources before connecting to live equipment.</p>
+<h2>Historical interchange</h2>
+<p>Import PIDV11DATA CSV into the workstation for historical trending. To also load controller settings and Engineer Notes when supplied by Excel, open the companion file under Workspace → Open Workspace. Save any active workspace before replacing it.</p>
+</main>
+</body>
+</html>
