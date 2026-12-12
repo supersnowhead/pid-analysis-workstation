@@ -235,3 +235,6 @@ dialog.mapping-expanded{width:min(1060px,96vw);max-height:92vh}
 .release-notes h2{font-size:16px;margin-top:20px}
 .release-notes p{margin-block:7px}
 .release-notes a,#download-dialog a{color:var(--accent)}
+.quality-significant{font-weight:700;color:var(--text);background:var(--raised);border-inline-start:2px solid var(--accent);padding-inline-start:5px}
+.marker-row{grid-template-columns:auto minmax(0,1fr) auto}
+.pen-row{grid-template-columns:27px 56px minmax(68px,1fr) minmax(74px,1.1fr) minmax(47px,.55fr) 43px 50px minmax(56px,.62fr) minmax(58px,.62fr)}

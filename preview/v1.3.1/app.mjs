@@ -1,7 +1,7 @@
 import { importCSV, defaultMapping, number, readCaptureCSV, writeCaptureCSV, readDelimited, tableCSV } from './csv.mjs';
 import { analyze, signalStatistics, measuredBandTime } from './analysis.mjs';
 import { coordinates, timeline, drawTrend, lowerBound, offset, label, inspectIndex, chartRangeValue, formatDuration, quickDuration } from './chart.mjs';
-import { assignedLane, exportAnnotated, exportReadiness, sampleModel, signalKey, styles, nextMarkerId, markerIdentifier, analysisMapping } from './workstation.mjs';
+import { assignedLane, exportAnnotated, exportReadiness, sampleModel, signalKey, styles, nextMarkerId, markerIdentifier, analysisMapping, qualityEmphasis } from './workstation.mjs';
 import {fields as pidFields, importedMetadata, metadataValue, signalUnit} from './metadata.mjs';
 
 
@@ -404,7 +404,7 @@ function renderPens() {
   if (!selected) return;
   const c = selected;
   const headings=el('div',undefined,{class:'pen-row pen-head'});
-  for(const title of ['Show','Color','Display label','Source column','Units','Width','Line style',mode()==='stack'?'Lane':'Axis'])headings.append(el('span',title));
+  for(const title of ['Show','Color','Display label','Source column','Units','Width','Opacity %','Line style',mode()==='stack'?'Lane':'Axis'])headings.append(el('span',title));
   grid.append(headings);
   c.pens.forEach((pen,i) => {
     const row = el('div',undefined,{class:'pen-row'});
@@ -414,7 +414,10 @@ function renderPens() {
     const name = el('input',undefined,{type:'text','aria-label':'Pen '+(i+1)+' name',maxlength:60});
     name.value=pen.name;
     const source = columns(c.data,pen.column,'Pen '+(i+1)+' source');
-    const stroke = numeric(pen.width,'Pen '+(i+1)+' width',{min:.5,max:20});
+    const stroke = numeric(pen.width,'Pen '+(i+1)+' width',{min:.25,max:20,list:'pen-width-choices'});
+    const opacity=numeric(pen.opacity??100,'Pen '+(i+1)+' opacity percent',{min:0,max:100});
+    opacity.oninput=()=>{if(Number.isFinite(opacity.valueAsNumber)){pen.opacity=clamp(0,opacity.valueAsNumber,100);updateTrend();scheduleSave();}};
+    opacity.onchange=()=>{opacity.value=pen.opacity??100;};
     const axis = el('select',undefined,{'aria-label':'Pen '+(i+1)+' axis'});
     const stack=mode()==='stack';
     if(stack){
@@ -440,9 +443,9 @@ function renderPens() {
     name.onchange=()=>{pen.name=name.value;updatePens();};
     tint.oninput=()=>{pen.color=tint.value;pen.defaultColor=false;updatePens();};
     source.onchange=()=>{pen.column=+source.value;units.value=signalUnit(c,pen.column);units.disabled=pen.column<0;updatePens();};
-    stroke.onchange=()=>{pen.width=Math.min(20,Math.max(.5,+stroke.value||1));stroke.value=pen.width;updatePens();};
+    stroke.onchange=()=>{pen.width=Math.min(20,Math.max(.25,+stroke.value||1));stroke.value=pen.width;updatePens();};
     axis.onchange=()=>{if(stack)pen.lane=axis.value==='auto'?null:+axis.value;else pen.axis=+axis.value;updatePens();};
-    row.append(enabled,colorControl,name,source,units,stroke,style,axis); grid.append(row);
+    row.append(enabled,colorControl,name,source,units,stroke,opacity,style,axis); grid.append(row);
   });
   (mode()==='stack'?c.lanes:c.axes).forEach((axis,i)=>{
     const side=mode()==='stack'?'Lane '+(i+1):i?'Right':'Left';
@@ -458,22 +461,27 @@ function renderPens() {
     const preset=el('select',undefined,{'aria-label':side+' preset'});
     preset.append(option('','Custom'),...['100','60','200'].map(n=>option(n,'0 to '+n)));
     const apply=el('button','Apply',{'aria-label':'Apply '+side+' scale'});
+    const syncApply=()=>{
+      const isApplied=axis.manual&&type.value==='manual'&&min.valueAsNumber===axis.min&&max.valueAsNumber===axis.max;
+      apply.textContent=isApplied?'Applied':axis.manual?'Changed / Apply':'Apply';
+      if(isApplied)apply.dataset.applied='true';else delete apply.dataset.applied;
+    };
     const enable=()=>{
       const manual=type.value==='manual';
       min.disabled=max.disabled=preset.disabled=apply.disabled=!manual;
-      min.value=manual?axis.min:'';max.value=manual?axis.max:'';preset.value='';
+      min.value=manual?axis.min:'';max.value=manual?axis.max:'';preset.value='';syncApply();
     };
     type.onchange=()=>{
       if(type.value==='auto'){axis.manual=false;updateTrend();scheduleSave();}
       enable();status('');
     };
     enable();
-    preset.onchange=()=>{if(preset.value){min.value=0;max.value=preset.value;}};
+    min.oninput=max.oninput=syncApply;
+    preset.onchange=()=>{if(preset.value){min.value=0;max.value=preset.value;syncApply();}};
     apply.onclick=()=>{
       if(!(min.valueAsNumber<max.valueAsNumber)){status('Enter a finite '+side.toLowerCase()+' minimum below its maximum.',true);return;}
       axis.manual=true;axis.min=min.valueAsNumber;axis.max=max.valueAsNumber;
-      status('');apply.textContent='Applied';apply.dataset.applied='true';
-      clearTimeout(apply.timer);apply.timer=setTimeout(()=>{apply.textContent='Apply';delete apply.dataset.applied;},1600);
+      status('');syncApply();
       updateTrend();scheduleSave();
     };
     const effective=el('output');effective.dataset.group=i;
@@ -500,6 +508,14 @@ function renderMarkers() {
   list.replaceChildren();choose.replaceChildren();
   const c=selected;
   by('marker-count').textContent=c?.markers.length??0;
+  for(const [id,visible] of [['markers-show-all',true],['markers-hide-all',false]]){
+    by(id).disabled=!c?.markers.length;
+    by(id).onclick=()=>{
+      if(!c)return;
+      for(const marker of c.markers)marker.hidden=!visible;
+      renderMarkers();updateTrend(true);
+    };
+  }
   for (const [i,marker] of (c?.markers??[]).entries()) {
     const title = String(marker.id || i+1) + ' · ' + String(marker.note || 'Event');
     choose.append(option(marker.index,title));
@@ -516,7 +532,9 @@ function renderMarkers() {
     const wrap=el('div',undefined,{class:'marker-row'});
     const edit=el('button','Edit',{'aria-label':'Edit marker '+marker.id,title:marker.source});
     edit.onclick=()=>openMarker(c,marker.index,marker);
-    wrap.append(button,edit);list.append(wrap);
+    const visible=toggle(!marker.hidden,'Show marker '+marker.id);
+    visible.onchange=()=>{marker.hidden=!visible.checked;updateTrend(true);};
+    wrap.append(visible,button,edit);list.append(wrap);
   }
   const comparison=captures.filter(c=>c.visible).length>=2;
   for(const id of ['alignment','marker-align','manual-align','align'])by(id).disabled=!c||!comparison;
@@ -610,6 +628,7 @@ const demoGroups={
   'demo-simulation-1hz':['simulation-1hz'],
   'demo-original':['quick-baseline','quick-adjusted'],
   'demo-quality':['recording-quality'],
+  'demo-quality-recorded':['recording-quality-recorded'],
 };
 demoGroups['demo-all']=[...new Set(Object.values(demoGroups).flat())];
 by('demo').onclick=()=>{
@@ -1079,9 +1098,18 @@ function renderQuality(){
     const c=selected,q=c.quality, counts=valueQuality(c,undefined,true);
     qualityRows={...q.issues,blank:counts.blankRows,bad:counts.badRows};
     node.append(el('dt','Recorded rows'),el('dd',String(c.index.length)));
+    const duplicates=qualityEmphasis(q.duplicates,c.index.length);
+    if(duplicates.level==='substantial'){
+      node.append(el('dt','Timing warning',{class:'quality-significant'}),
+        el('dd',label(q.duplicates,0)+' of '+label(c.index.length,0)+' rows ('+label(duplicates.percent,1)+'%) repeat the preceding timestamp. Review time-based metrics and chart continuity.',
+          {class:'quality-significant'}));
+    }
     for(const [key,title,description] of qualityTypes){
       const rows=qualityRows[key],count=rows.length;
-      node.append(el('dt',title,{title:description}),el('dd',String(key==='blank'?counts.blanks:key==='bad'?counts.invalid:count),{title:description}));
+      const severity=qualityEmphasis(count,c.index.length);
+      const attrs={title:description+' Affected rows: '+count+' of '+c.index.length+' ('+label(severity.percent,1)+'%).'};
+      if(severity.level==='substantial')attrs.class='quality-significant';
+      node.append(el('dt',title,attrs),el('dd',String(key==='blank'?counts.blanks:key==='bad'?counts.invalid:count),attrs));
       const entry=option(key,title+' ('+count+')');entry.disabled=!count;picker.append(entry);
     }
     const explanation='Median of positive intervals between adjacent valid timestamps. At least two intervals are required.';
@@ -1823,7 +1851,7 @@ function renderExportPreview(){
   by('export-excel').disabled=!!excel;by('export-generic').disabled=!!generic;
   by('export-preview').replaceChildren(...[
     ['PID Capture CSV','Workstation. Keeps original source fields, supported capture settings and every marker.'],
-    ['Excel-compatible CSV',excel||'Excel PID Tool and Workstation. Keeps Excel sample fields and supported annotations, pens and axes. Omits Web-only metadata, editing state, stacked lanes and alignment.'],
+    ['Excel-compatible CSV',excel||'Excel PID Tool and Workstation. Keeps Excel sample fields and supported annotations, pens and axes. Omits Web-only metadata, editing state, stacked lanes, alignment, pen opacity and marker visibility.'],
     ['Generic annotated CSV',generic||'Spreadsheet and Workstation. Keeps table cells and annotations. Omits capture configuration, roles and units stored outside the source headings.'],
   ].flatMap(([heading,text])=>[el('dt',heading),el('dd',text)]));
 }

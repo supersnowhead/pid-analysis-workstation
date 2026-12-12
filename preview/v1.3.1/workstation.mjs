@@ -5,6 +5,11 @@ export const styles = {
   solid: [], dash: [8, 4], dot: [2, 4], dashdot: [9, 3, 2, 3]
 };
 
+export function qualityEmphasis(affected,total){
+  const percent=total>0?affected*100/total:0;
+  return {percent,level:affected>=100||(affected>=10&&percent>=5)?'substantial':affected?'present':'none'};
+}
+
 export function sampleModel(data, mapping) {
   const rows = data.rows.map((record, row) => {
     const time = mapping.time < 0 ? null : timestamp(record[mapping.time], mapping.mode);
