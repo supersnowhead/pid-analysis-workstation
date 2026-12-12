@@ -147,6 +147,9 @@ export function exportAnnotated(c, excel) {
   const samples = data.records.filter(row=>row[0]==='ROW').map((source,i)=>{
     const row = source.slice(0,17), marker = markers.get(i);
     if (marker?.source === 'Excel') return row;
+    const originalId=data.rows[i][11],originalNote=data.rows[i][12];
+    const hadMarker=(originalId!=null&&originalId!==''&&number(originalId)!==0)||(originalNote!=null&&originalNote!=='');
+    if (!marker&&!hadMarker) return row;
     const id=marker ? number(marker.id) : null;
     if (marker && (!Number.isInteger(id) || id < 1)) throw Error('Excel marker numbers must be positive integers.');
     row[12] = marker ? String(id) : '';

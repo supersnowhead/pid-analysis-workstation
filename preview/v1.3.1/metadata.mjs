@@ -1,7 +1,7 @@
 ﻿export const infoKeys = ['company','engineer','system','loop','testDate','tune'];
 export const fields = [
   ['loop','Loop / PID control','Loop identifier, controller name or tag.'],
-  ['tune','Tuning attempt','Name or revision of this test.'],
+  ['tune','Capture Name','Engineering capture name from the file, separate from the workspace display name.'],
   ['kp','Proportional setting','Enter the gain or proportional band as configured.'],
   ['pUnits','P units / convention','For example gain or percent proportional band.'],
   ['ki','Integral setting','Enter the configured integral number without conversion.'],

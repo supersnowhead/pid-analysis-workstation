@@ -549,7 +549,7 @@ function renderMarkers() {
   by('edit-table').textContent=selected?.editable?'Edit selected table':'Make editable copy';
 }
 function renderPanels() {
-  for(const [id,title] of [['pen-heading','Pen configuration'],['quality-heading','Data quality'],['pid-heading','PID Configuration & Test Information']])
+  for(const [id,title] of [['pen-heading','Pen configuration'],['quality-heading','Data quality'],['pid-heading','PID configuration'],['general-heading','General information']])
     {by(id).textContent=title+(selected?': '+selected.data.name:'');by(id).title=selected?.data.name??'';}
   by('mapping').disabled=!selected;
   qualityPointer=null;
@@ -616,7 +616,8 @@ async function importFiles(files) {
     if(/\.pidprofile$/i.test(file.name))throw Error('Excel portable profiles hold acquisition settings. Open them in Excel. Import a capture CSV here.');
     if(/\.json$/i.test(file.name))throw Error('For Workspace JSON, use Open Workspace or Import JSON Capture.');
     if(!/\.(csv|tsv|txt)$/i.test(file.name))throw Error('Choose a capture CSV or delimited text file.');
-    importText(await file.text(),file.name.replace(/\.[^.]+$/, ''));success++;
+    const text=new TextDecoder('utf-8',{ignoreBOM:true,fatal:true}).decode(await file.arrayBuffer());
+    importText(text,file.name.replace(/\.[^.]+$/, ''));success++;
   }
     catch(error){errors.push(file.name+' · '+error.message);}
   if (errors.length) status(success+' imported. '+errors.join(' '),true);
@@ -855,15 +856,26 @@ function saveMeasurementAnchor(){
 by('measurement-anchor').onchange=()=>{saveMeasurementAnchor();updateTrend();};
 function moveMeasurement(handle,value){
   const other=1-handle;
-  if(by('measurement-lock').checked&&measurement[other]!==null&&measurement[handle]!==null)
-    measurement[other]+=value-measurement[handle];
+  if(by('measurement-lock').checked&&measurement[other]!==null&&measurement[handle]!==null){
+    shiftMeasurement(value-measurement[handle]);
+    return;
+  }
   measurement[handle]=value;
   saveMeasurementAnchor();
+}
+function shiftMeasurement(step){
+  const extent=fullRange(unit);
+  if(!extent)return;
+  const [first,last]=[...measurement].sort((a,b)=>a-b);
+  const low=extent[0]-first,high=extent[1]-last;
+  if(low>high){status('The measurement window is wider than the displayed data extent.',true);return;}
+  const shift=clamp(low,step,high);
+  measurement=measurement.map(value=>value+shift);saveMeasurementAnchor();updateTrend();
 }
 for(const [id,direction] of [['measurement-back',-1],['measurement-next',1]])by(id).onclick=()=>{
   if(!measurement?.every(Number.isFinite))return;
   const size=Math.abs(measurement[1]-measurement[0])||(view[1]-view[0])*.1;
-  measurement=measurement.map(value=>value+direction*size);saveMeasurementAnchor();updateTrend();
+  shiftMeasurement(direction*size);
 };
 by('measure').onclick=()=>{
   if(measurement)measurement=null;
@@ -1201,14 +1213,14 @@ function renderPIDComparison(){
 }
 function renderPID(){
   const container=by('pid-fields');container.replaceChildren();
+  const general=by('general-fields'),units=by('general-units');
+  general.replaceChildren();units.replaceChildren();
   renderPIDComparison();
   if(!selected){container.append(el('p','Select a capture to view its configuration.',{class:'meta'}));return;}
   const c=selected;
   const controller=el('div',undefined,{class:'pid-field-group'});
-  const test=el('details',undefined,{class:'signal-units'});
   const testFields=el('div',undefined,{class:'pid-field-group'});
-  test.append(el('summary','Test identification and notes'),testFields);
-  const testKeys=new Set(['system','testDate','engineer','company','conditions','engineerNotes']);
+  const testKeys=new Set(['tune','rate','system','testDate','engineer','company','conditions','engineerNotes']);
   for(const [key,title,description] of pidFields){
     const field=el('label',title,{title:description});
     const input=key==='engineerNotes'?el('textarea',undefined,{rows:2,maxlength:4000,title:description})
@@ -1218,9 +1230,7 @@ function renderPID(){
     input.onchange=()=>{c.pid[key]=input.value.trim();c.pidOrigins[key]='Web';origin.textContent='Entered on web';renderPIDComparison();scheduleSave();};
     field.append(input,origin);(testKeys.has(key)?testFields:controller).append(field);
   }
-  container.append(controller,test);
-  const units=el('details',undefined,{class:'signal-units'});
-  units.append(el('summary','Signal engineering units'));
+  container.append(controller);general.append(testFields);
   for(const [col,name] of c.data.header.entries()){
     if(!name||!signalUnit(c,col)&&!c.pens.some(p=>p.column===col)&&!Object.hasOwn(c.signalUnits,col))continue;
     const field=el('label',name),input=el('input',undefined,{type:'text',maxlength:80,title:'Engineering units for this recorded source column. Documentation only.'});
@@ -1229,7 +1239,6 @@ function renderPID(){
     input.onchange=()=>{c.signalUnits[col]=input.value.trim();origin.textContent='Entered on web';renderPIDComparison();updateTrend();scheduleSave();};
     field.append(input,origin);units.append(field);
   }
-  container.append(units);
 }
 by('pid-info').onclick=event=>{
   event.preventDefault();
@@ -1334,6 +1343,8 @@ function renderPlayback(){
   by('menu-align').disabled=!selectedPoint||captures.filter(c=>c.visible).length<2;
   if(by('alignment').value==='cursor')by('align').disabled=!selectedPoint||captures.filter(c=>c.visible).length<2;
   by('play-reset').disabled=start===null&&end===null;
+  by('play-fit').disabled=!usable||start===null||end===null||
+    ![start,end].every(row=>Number.isFinite(pointAt(c,row)));
   const next=usable?'Samples '+(start===null?'1':start+1)+' to '+(end===null?c.index.length:end+1):'Select a visible capture';
   if(by('play-range').textContent!==next)by('play-range').textContent=next;
 }
@@ -1347,6 +1358,14 @@ for(const [key,index] of [['play-set-start',0],['play-set-end',1]])by(key).oncli
   pausePlayback();c.playRange=range;status('');updateTrend(true);
 };
 by('play-reset').onclick=()=>{const c=chartReference();if(c)c.playRange=[null,null];pausePlayback();status('');updateTrend(true);};
+by('play-fit').onclick=()=>{
+  const c=chartReference();
+  if(!c||c.playRange.some(row=>row===null))return;
+  const points=c.playRange.map(row=>pointAt(c,row)).filter(Number.isFinite).sort((a,b)=>a-b);
+  if(points.length!==2)return;
+  const padding=Math.max((points[1]-points[0])*.05,unit==='sample'?.5:.001);
+  view=[points[0]-padding,points[1]+padding];updateTrend(true);
+};
 by('timing').onchange=()=>{pausePlayback();status('');updateTrend();};
 by('play').onclick=()=>{
   if(playing){pausePlayback();renderPlayback();return;}
@@ -1438,7 +1457,7 @@ by('chart-mode').onchange=()=>{renderPens();savePreferences();updateTrend(true);
 const previewVersion=document.documentElement.dataset.preview;
 const storageSuffix=previewVersion?'-preview-'+previewVersion:'';
 const PREF_KEY='pid-workstation-preferences-v1'+storageSuffix;
-const sectionIds=['section-captures','section-alignment','section-markers','section-quality','section-analysis','pid-settings','pid-compare','section-inspector','section-pens'];
+const sectionIds=['section-captures','section-alignment','section-markers','section-quality','section-analysis','pid-settings','pid-compare','section-general','section-signal-units','section-pid-tools','section-inspector','section-pens'];
 const gridDefaults={majorV:{show:true,count:0},minorV:{show:false,count:2},majorH:{show:true,count:0},minorH:{show:false,count:2}};
 const gridLabels={majorV:'Major vertical',minorV:'Minor vertical',majorH:'Major horizontal',minorH:'Minor horizontal'};
 const defaults={theme:'dark',left:222,right:265,hideLeft:false,hideRight:false,hidePlayback:false,floating:false,mode:'overlay',palette:'adaptive',sections:{},grid:structuredClone(gridDefaults)};
@@ -1461,6 +1480,12 @@ function cleanPreferences(raw){
 }
 let preferences=readPreferences(),saveTimer,database,sessionReady=false;
 let sessionRevision=null,saveConflict=false;
+let lastSessionSave=null;
+function indicateSession(text){
+  const indicator=by('session-indicator');
+  const last=lastSessionSave===null?'':' Last successful save: '+new Date(lastSessionSave).toLocaleTimeString()+'.';
+  indicator.hidden=false;indicator.textContent=text;indicator.title=text+'.'+last;
+}
 const revisionOf=state=>state?state.revision??'legacy':null;
 function announceSaveConflict(){
   saveConflict=true;
@@ -1658,7 +1683,10 @@ function applyWorkspace(record, restored=restoreCaptures(record)){
   notes=typeof record.notes==='string'?record.notes.slice(0,10000):'';
   by('engineer-notes').value=notes;
   for(const id of ['scope','band','cv-min','cv-max'])if(typeof record.analysis?.[id]==='string')by(id).value=record.analysis[id];
-  if((unit!=='clock'||record.clockCoordinates==='absolute')&&record.view?.length===2&&record.view.every(Number.isFinite)&&record.view[0]<record.view[1]&&Number.isFinite(record.view[1]-record.view[0])){
+  const extent=fullRange(unit),candidate=record.view;
+  const span=candidate?.[1]-candidate?.[0];
+  if((unit!=='clock'||record.clockCoordinates==='absolute')&&candidate?.length===2&&candidate.every(Number.isFinite)&&
+    span>0&&Number.isFinite(span)&&(!extent||candidate[0]<=extent[1]&&candidate[1]>=extent[0]&&span<=Math.max(1,extent[1]-extent[0])*100)){
     view=[...record.view];cursor=Number.isFinite(record.cursor)?record.cursor:null;
   }else fit();
   renderPanels();
@@ -1683,6 +1711,7 @@ function sessionOperation(mode,action){
 function scheduleSave(){
   if(!sessionReady||!database||saveConflict)return;
   clearTimeout(saveTimer);
+  indicateSession('Unsaved changes');
   saveTimer=setTimeout(storeSession,360);
 }
 function storeSession(){
@@ -1690,19 +1719,27 @@ function storeSession(){
   clearTimeout(saveTimer);saveTimer=null;
   const changes=workspace();
   const revision=crypto.randomUUID();
+  const savedAt=Date.now();
+  indicateSession('Saving workspace');
   const tx=database.transaction('state','readwrite');
   const active=tx.objectStore('state');
   const lookup=active.get('active');
   let conflict=false, wrote=false;
   lookup.onsuccess=()=>{
     if(saveConflict||revisionOf(lookup.result)!==sessionRevision){conflict=true;return;}
-    active.put({...changes,revision},'active');wrote=true;
+    active.put({...changes,revision,savedAt},'active');wrote=true;
   };
   tx.oncomplete=()=>{
     if(conflict)announceSaveConflict();
-    else if(wrote)sessionRevision=revision;
+    else if(wrote){
+      sessionRevision=revision;lastSessionSave=savedAt;
+      indicateSession(saveTimer?'Unsaved changes':'Workspace saved');
+    }
   };
-  tx.onabort=tx.onerror=()=>status('Browser session storage is full or unavailable. Save Workspace to keep a copy.',true);
+  tx.onabort=tx.onerror=()=>{
+    indicateSession('Autosave failed');
+    status('Browser session storage is full or unavailable. Save Workspace to keep a copy.',true);
+  };
 }
 function applyPreferences(){
   for(const id of sectionIds)by(id).open=preferences.sections[id]??initialOpen(id);
@@ -1826,10 +1863,25 @@ by('new-workspace').onclick=()=>{
   });
 };
 by('clear-local').onclick=()=>requestReplacement('Clear local browser data','This will clear browser-stored workspace data and this workstation’s preferences.',async()=>{
+  if(saveConflict){announceSaveConflict();return;}
   try{
-    await sessionOperation('readwrite',store=>store.delete('active'));
+    if(database){
+      const cleared=await new Promise((resolve,reject)=>{
+        const tx=database.transaction('state','readwrite'),store=tx.objectStore('state');
+        const current=store.get('active');
+        let match=false;
+        current.onsuccess=()=>{
+          match=revisionOf(current.result)===sessionRevision;
+          if(match)store.delete('active');
+        };
+        tx.oncomplete=()=>resolve(match);
+        tx.onabort=tx.onerror=()=>reject(tx.error);
+      });
+      if(!cleared){announceSaveConflict();return;}
+    }
     wipe(true);
     sessionRevision=null;saveConflict=false;
+    lastSessionSave=null;
     by('session-indicator').textContent='';by('session-indicator').hidden=true;by('session-indicator').classList.remove('session-conflict');
     by('session-indicator').removeAttribute('title');
     status('Local workspace and preferences cleared.');}
@@ -2196,7 +2248,10 @@ async function initialize(){
     database=await storage();
     const saved=await sessionOperation('readonly',store=>store.get('active'));
     sessionRevision=revisionOf(saved);
-    if(saved){applyWorkspace(saved);status('Local workspace restored.');}
+    if(saved){
+      lastSessionSave=Number.isFinite(saved.savedAt)?saved.savedAt:null;
+      applyWorkspace(saved);indicateSession('Workspace saved');status('Local workspace restored.');
+    }
     else {renderPanels();status('Import data or choose Load Demo Data in Workspace.');}
   }catch(error){if(!captures.length)renderPanels();status('Session restore unavailable: '+error.message,true);}
   sessionReady=true;

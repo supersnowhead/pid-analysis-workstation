@@ -61,7 +61,7 @@
         <label>Speed<select id="speed"><option value=".25">0.25&times;</option><option value=".5">0.5&times;</option><option value="1" selected>1&times;</option><option value="2">2&times;</option><option value="4">4&times;</option><option value="16">16&times;</option></select></label>
         <label title="Recorded follows timestamp differences. Fixed interval uses the active Auto or Manual recording interval. Sample-based uses one sample per second. This does not set the chart axis.">Timing<select id="timing"><option value="recorded">Recorded timing</option><option value="samples">Sample-based (1 sample/s)</option><option value="estimated">Fixed recording interval</option></select></label>
         <label class="inline"><input type="checkbox" id="loop">Loop</label>
-        <div class="compact-actions"><button id="play-set-start" title="Use the inspected sample as the first sample">Set start</button><button id="play-set-end" title="Use the inspected sample as the last sample">Set end</button><button id="play-reset">Reset range</button></div>
+        <div class="compact-actions"><button id="play-set-start" title="Use the inspected sample as the first sample">Set start</button><button id="play-set-end" title="Use the inspected sample as the last sample">Set end</button><button id="play-fit">Fit Playback Range</button><button id="play-reset">Reset range</button></div>
         <output id="play-range"></output>
         <span id="play-status" role="status"></span>
       </div>
@@ -77,6 +77,9 @@
   </section>
   <div id="resize-right" class="splitter" role="separator" tabindex="0" aria-label="Resize analysis" aria-orientation="vertical"></div>
   <aside class="analysis" id="analysis-panel">
+    <details id="section-general"><summary id="general-heading">General information</summary><div id="general-fields"></div></details>
+    <details id="section-signal-units"><summary>Signal engineering units</summary><div id="general-units"></div></details>
+    <details id="section-pid-tools"><summary>PID tools</summary>
     <details id="section-analysis"><summary><h2>PID analysis</h2></summary>
       <div class="analysis-controls">
         <label>Scope<select id="scope"><option value="whole">Whole capture</option><option value="window">Visible chart window</option></select></label>
@@ -93,6 +96,7 @@
       <p class="meta">Documentation only. These fields do not change analysis calculations.</p><div id="pid-fields"></div>
     </details>
     <details id="pid-compare"><summary>PID configuration comparison</summary><div id="pid-comparison" class="metrics-scroller"></div></details>
+    </details>
     <label class="notes">Report notes<textarea id="engineer-notes" rows="3" maxlength="10000"></textarea></label>
     <button class="wide" id="print">Print / PDF report</button>
   </aside>
