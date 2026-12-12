@@ -1103,29 +1103,41 @@ const qualityTypes=[
 ];
 let qualityPointer=null,qualityRows={};
 function renderQuality(){
-  const node=by('quality'),picker=by('quality-issue'),prior=picker.value;
-  node.replaceChildren();picker.replaceChildren();qualityRows={};
+  const overview=by('quality-overview'),stats=by('quality-statistics'),summary=by('quality-summary');
+  const picker=by('quality-issue'),prior=picker.value;
+  overview.replaceChildren();stats.replaceChildren();picker.replaceChildren();qualityRows={};
+  summary.className='';
+  summary.textContent='Select a capture to inspect recording quality.';
+  by('quality-details').hidden=!selected;
   renderInterval();
   if(selected){
     const c=selected,q=c.quality, counts=valueQuality(c,undefined,true);
     qualityRows={...q.issues,blank:counts.blankRows,bad:counts.badRows};
-    node.append(el('dt','Recorded rows'),el('dd',String(c.index.length)));
-    const duplicates=qualityEmphasis(q.duplicates,c.index.length);
-    if(duplicates.level==='substantial'){
-      node.append(el('dt','Timing warning',{class:'quality-significant'}),
-        el('dd',label(q.duplicates,0)+' of '+label(c.index.length,0)+' rows ('+label(duplicates.percent,1)+'%) repeat the preceding timestamp. Review time-based metrics and chart continuity.',
-          {class:'quality-significant'}));
-    }
+    overview.append(el('dt','Recorded rows'),el('dd',label(c.index.length,0)));
+    const issues=qualityTypes.filter(([key])=>qualityRows[key].length);
+    const significant=issues.filter(([key])=>qualityEmphasis(qualityRows[key].length,c.index.length).level==='substantial');
+    const timingIssue=significant.some(([key])=>['gaps','duplicates','reversed','missing','invalid'].includes(key));
+    const details=significant.map(([key,title])=>{
+      const count=qualityRows[key].length;
+      const share=label(qualityEmphasis(count,c.index.length).percent,1);
+      return key==='duplicates'
+        ? label(count,0)+' of '+label(c.index.length,0)+' rows ('+share+'%) repeat the preceding timestamp.'
+        : title+': '+label(count,0)+' affected rows ('+share+'%).';
+    });
+    summary.className=significant.length?'quality-warning':'';
+    summary.textContent=significant.length
+      ? ['Significant recording issues.',...details,timingIssue?'Time-based analysis may be affected.':'Signal analysis may be affected.'].join(' ')
+      : issues.length?'Issues detected in '+issues.length+(issues.length===1?' category.':' categories.'):'No detected issues.';
     for(const [key,title,description] of qualityTypes){
       const rows=qualityRows[key],count=rows.length;
       const severity=qualityEmphasis(count,c.index.length);
       const attrs={title:description+' Affected rows: '+count+' of '+c.index.length+' ('+label(severity.percent,1)+'%).'};
-      if(severity.level==='substantial')attrs.class='quality-significant';
-      node.append(el('dt',title,attrs),el('dd',String(key==='blank'?counts.blanks:key==='bad'?counts.invalid:count),attrs));
+      const value=String(key==='blank'?counts.blanks:key==='bad'?counts.invalid:count);
+      (count?overview:stats).append(el('dt',title,attrs),el('dd',value,attrs));
       const entry=option(key,title+' ('+count+')');entry.disabled=!count;picker.append(entry);
     }
     const explanation='Median of positive intervals between adjacent valid timestamps. At least two intervals are required.';
-    node.append(el('dt','Observed interval',{title:explanation}),el('dd',q.nominal===null?'Unknown':label(q.nominal,6)+' s median',{title:explanation}));
+    overview.append(el('dt','Observed interval',{title:explanation}),el('dd',q.nominal===null?'Unknown':label(q.nominal,6)+' s median',{title:explanation}));
     const rate=number(metadataValue(c,'rate'));
     const seconds=value=>value===null?'Unknown':label(value,6)+' s';
     const frequency=value=>value===null?'Unknown':label(value,4)+' Hz';
@@ -1140,7 +1152,7 @@ function renderQuality(){
       ['Longest detected gap',seconds(q.gaps?q.longestGap:null)],
       ['Estimated missing time in detected gaps',seconds(excess)],
       ['Estimated missed samples in detected gaps',missed??'Unknown'],
-    ])node.append(el('dt',title),el('dd',String(value)));
+    ])stats.append(el('dt',title),el('dd',String(value)));
   }
   picker.value=qualityRows[prior]?.length?prior:[...picker.options].find(o=>!o.disabled)?.value??'';
   updateQualityNav();

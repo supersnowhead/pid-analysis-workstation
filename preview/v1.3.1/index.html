@@ -30,10 +30,12 @@
     <details id="section-markers"><summary>Markers <span id="marker-count"></span></summary>
     <div class="menu-actions"><button id="markers-show-all" type="button">Show All Markers</button><button id="markers-hide-all" type="button">Hide All Markers</button></div><div id="markers"></div><button class="wide" id="add-marker">Add marker at cursor</button></details>
     <div class="panel-divider"></div>
-    <details id="section-quality"><summary id="quality-heading">Data quality</summary><dl id="quality"></dl>
+    <details id="section-quality"><summary id="quality-heading">Data quality</summary><div id="quality"><p id="quality-summary" role="status"></p><dl id="quality-overview"></dl>
+    <details id="quality-details"><summary>All issue counts and recording statistics</summary><dl id="quality-statistics"></dl></details></div>
+    <details id="quality-interval"><summary>Estimated interval settings</summary>
     <label>Estimated recording interval<select id="interval-mode"><option value="auto">Auto (detected)</option><option value="manual">Manual</option></select></label>
     <label>Manual interval (seconds)<input id="interval" type="number" min="0.000001" step="any"></label>
-    <button class="wide" id="accept-interval">Use manual interval</button><p class="meta" id="interval-state"></p>
+    <button class="wide" id="accept-interval">Use manual interval</button><p class="meta" id="interval-state"></p></details>
     <label class="quality-location">Locate issue<select id="quality-issue"></select></label>
     <div class="compact-actions"><button id="quality-locate">Locate</button><button id="quality-prev">Previous</button><button id="quality-next">Next</button></div>
     <p role="status" class="meta" id="quality-position"></p></details>
@@ -138,7 +140,7 @@
 </form></dialog>
 <dialog id="raw-dialog"><form method="dialog"><div class="section-heading"><h2 id="raw-title">Raw data</h2><button value="cancel">Close</button></div><label>First sample on this page<input type="number" min="1" step="1" id="raw-first"></label><p id="raw-count" class="meta"></p><label>Original values as CSV. Select text to copy.<textarea id="raw-data" rows="16" readonly wrap="off"></textarea></label><div class="menu-actions"><button type="button" id="raw-back">Previous 200</button><button type="button" id="raw-next">Next 200</button></div></form></dialog>
 <dialog id="download-dialog"><form method="dialog"><div class="section-heading"><h2>Downloads &amp; About</h2><button value="cancel">Close</button></div>
-<p>Web V1.3.1 Preview. Approved production Web release: V1.3.</p><h3>Excel PID Capture &amp; Analysis Tool</h3>
+<p>Web V1.3.1</p><h3>Excel PID Capture &amp; Analysis Tool</h3>
 <dl class="download-facts">
   <dt>Release</dt><dd>V12.0</dd>
   <dt>Release asset</dt><dd><a href="https://github.com/supersnowhead/pid-analysis-workstation/releases/download/excel-v12.0/PID-Capture-Analysis-V12.0.xlsm">Download Excel PID Capture &amp; Analysis Tool: V12.0</a><br><span class="asset-name">PID-Capture-Analysis-V12.0.xlsm</span></dd>
