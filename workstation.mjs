@@ -5,6 +5,11 @@ export const styles = {
   solid: [], dash: [8, 4], dot: [2, 4], dashdot: [9, 3, 2, 3]
 };
 
+export function qualityEmphasis(affected,total){
+  const percent=total>0?affected*100/total:0;
+  return {percent,level:affected>=100||(affected>=10&&percent>=5)?'substantial':affected?'present':'none'};
+}
+
 export function sampleModel(data, mapping) {
   const rows = data.rows.map((record, row) => {
     const time = mapping.time < 0 ? null : timestamp(record[mapping.time], mapping.mode);
@@ -142,6 +147,9 @@ export function exportAnnotated(c, excel) {
   const samples = data.records.filter(row=>row[0]==='ROW').map((source,i)=>{
     const row = source.slice(0,17), marker = markers.get(i);
     if (marker?.source === 'Excel') return row;
+    const originalId=data.rows[i][11],originalNote=data.rows[i][12];
+    const hadMarker=(originalId!=null&&originalId!==''&&number(originalId)!==0)||(originalNote!=null&&originalNote!=='');
+    if (!marker&&!hadMarker) return row;
     const id=marker ? number(marker.id) : null;
     if (marker && (!Number.isInteger(id) || id < 1)) throw Error('Excel marker numbers must be positive integers.');
     row[12] = marker ? String(id) : '';

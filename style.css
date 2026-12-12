@@ -98,8 +98,8 @@ dialog::backdrop{background:#0009}dialog textarea{width:100%;resize:vertical;mar
 .axis label{flex:1 1 65px}.axis label input[type=number]{width:100%}.axis output{flex-basis:100%;color:var(--accent)}
 .axis button{font-size:11px;padding:4px 8px;align-self:end}
 .marker-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center}.marker-row button+button{font-size:10px;padding:5px}
-#quality,.download-facts{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;color:var(--muted);font-size:11px}
-#quality dd,.download-facts dd{margin:0;color:var(--text)}#quality dd{text-align:right}
+.download-facts{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;color:var(--muted);font-size:11px}
+.download-facts dd{margin:0;color:var(--text)}
 .notes{margin-top:15px}.notes textarea{resize:vertical}.metric-info{font-size:11px;border:0;background:none;color:var(--accent);padding:0 4px}
 #metric-explanation{margin:8px 0 14px}#pid-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}#pid-fields p{grid-column:1/-1}
 .mapping-preview{grid-column:1/-1;overflow:auto;border:1px solid var(--line)}#map-fields small{font-weight:400;color:var(--muted)}
@@ -235,3 +235,12 @@ dialog.mapping-expanded{width:min(1060px,96vw);max-height:92vh}
 .release-notes h2{font-size:16px;margin-top:20px}
 .release-notes p{margin-block:7px}
 .release-notes a,#download-dialog a{color:var(--accent)}
+#section-quality dl{display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:3px 10px;margin:6px 0;color:var(--muted);font-size:11px}
+#section-quality dt{min-width:0;overflow-wrap:break-word}
+#section-quality dd{margin:0;text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+#section-quality details>summary{display:list-item;font-size:12px;margin-bottom:4px}
+#quality-summary{font-size:12px;margin:6px 0;line-height:1.4}
+#quality-summary.quality-warning{padding:6px 8px;border:1px solid #bc8540;border-radius:4px;background:color-mix(in srgb,#d28a30 14%,var(--panel));color:var(--text);font-weight:650}
+#section-quality select{width:100%;min-width:0}
+.marker-row{grid-template-columns:auto minmax(0,1fr) auto}
+.pen-row{grid-template-columns:27px 56px minmax(68px,1fr) minmax(74px,1.1fr) minmax(47px,.55fr) 43px 50px minmax(56px,.62fr) minmax(58px,.62fr)}

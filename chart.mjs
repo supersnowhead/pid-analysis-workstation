@@ -232,10 +232,20 @@ export function drawTrend(canvas, captures, active, viewport, unit, cursor, mode
     const {c,pen,ys,xs,group,shift,first,last,range:[min,max]}=trace;
     const [y,h]=bands.get(group);
     ctx.save();ctx.beginPath();ctx.rect(left,y,pw,h);ctx.clip();
-    ctx.strokeStyle=ctx.fillStyle=pen.color;ctx.lineWidth=pen.width;ctx.globalAlpha=c===active?1:.78;
-    ctx.setLineDash(pen.style==='inherit'?c.dash:lineStyles[pen.style]??[]);
+    ctx.strokeStyle=ctx.fillStyle=pen.color;ctx.lineWidth=pen.width;
+    ctx.globalAlpha=Number.isFinite(pen.opacity)?Math.max(0,Math.min(100,pen.opacity))/100:1;
+    ctx.setLineDash(lineStyles[pen.style]??[]);
+    const rgb=/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(pen.color)?.slice(1).map(value=>parseInt(value,16));
+    const outline=canvas.ownerDocument.documentElement.dataset.theme==='light'&&rgb&&
+      .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]>205;
     let count=0, firstX=0, firstY=0;
-    const finish=()=>{if(count===1)ctx.fillRect(firstX-1,firstY-1,2,2);count=0;};
+    const finish=()=>{
+      if(count===1){
+        if(outline){ctx.fillStyle='#536472';ctx.fillRect(firstX-2,firstY-2,4,4);ctx.fillStyle=pen.color;}
+        ctx.fillRect(firstX-1,firstY-1,2,2);
+      }
+      count=0;
+    };
     ctx.beginPath();
     const recorded=unit==='elapsed'||unit==='clock';
     decimate(xs,ys,first,last,start+shift,span,pw,i=>{
@@ -245,10 +255,13 @@ export function drawTrend(canvas, captures, active, viewport, unit, cursor, mode
       else {ctx.moveTo(vx,vy);firstX=vx;firstY=vy;}
       count++;
     },xs,recorded?c.gap:Infinity,recorded?c.recordedRows:null);
-    finish();ctx.stroke();ctx.restore();
+    finish();
+    if(outline){ctx.strokeStyle='#536472';ctx.lineWidth=pen.width+1.5;ctx.stroke();ctx.strokeStyle=pen.color;ctx.lineWidth=pen.width;}
+    ctx.stroke();ctx.restore();
   }
   ctx.save();ctx.beginPath();ctx.rect(left,top,pw,ph);ctx.clip();
   for(const {c,shift} of areas) for(const marker of c.markers){
+    if(marker.hidden)continue;
     const t=unit==='sample'?marker.index:unit==='estimated'?marker.index*c.interval:c.quality.rows[marker.index]?.time-c.origin;
     if(!Number.isFinite(t)||t-shift<start||t-shift>end)continue;
     const gx=x(t-shift);

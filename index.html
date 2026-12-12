@@ -9,7 +9,7 @@
 <body>
 <header class="toolbar">
   <div class="brand"><span class="brand-icon" aria-hidden="true">∿</span><div><strong>PID Analysis</strong><span>Historical workstation</span></div></div>
-  <div class="toolbar-actions"><span id="session-indicator" role="status" hidden></span><button id="workspace-menu">Workspace</button><button id="downloads">Downloads</button><button id="theme">Light mode</button><button id="paste">Paste data</button><button class="primary" id="import">＋ Import CSV</button></div>
+  <div class="toolbar-actions"><span id="session-indicator" role="status" hidden></span><button id="workspace-menu">Workspace</button><button id="downloads">Downloads &amp; About</button><button id="theme">Light mode</button><button id="paste">Paste data</button><button class="primary" id="import">＋ Import CSV</button></div>
   <input id="files" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" multiple hidden>
 </header>
 <nav class="panel-bar" aria-label="Workstation panels"><details id="panel-visibility"><summary>Panels</summary><div class="panel-menu"><strong>Panel visibility</strong><button id="panels-collapse" type="button">Collapse All</button><button id="panels-expand" type="button">Expand All</button><button id="panels-hide" type="button">Hide All</button><button id="panels-show" type="button">Show All</button></div></details><button id="toggle-left" aria-controls="capture-panel">Hide captures</button><button id="toggle-playback" aria-controls="playback">Hide playback</button><button id="chart-info" aria-expanded="false" aria-controls="scale-note">Show Chart Details</button><button id="toggle-inspector" aria-controls="section-inspector">Hide stationary inspector</button><button id="toggle-pens" aria-controls="section-pens">Hide pen configuration</button><button id="toggle-right" aria-controls="analysis-panel">Hide analysis</button><span>Choose a capture to edit. Use its checkbox to show or hide it.</span></nav>
@@ -27,12 +27,14 @@
     <p class="meta" id="reference"></p></details>
     <div class="panel-divider"></div>
     <details id="section-markers"><summary>Markers <span id="marker-count"></span></summary>
-    <div id="markers"></div><button class="wide" id="add-marker">Add marker at cursor</button></details>
+    <div class="menu-actions"><button id="markers-show-all" type="button">Show All Markers</button><button id="markers-hide-all" type="button">Hide All Markers</button></div><div id="markers"></div><button class="wide" id="add-marker">Add marker at cursor</button></details>
     <div class="panel-divider"></div>
-    <details id="section-quality"><summary id="quality-heading">Data quality</summary><dl id="quality"></dl>
+    <details id="section-quality"><summary id="quality-heading">Data quality</summary><div id="quality"><p id="quality-summary" role="status"></p><dl id="quality-overview"></dl>
+    <details id="quality-details"><summary>All issue counts and recording statistics</summary><dl id="quality-statistics"></dl></details></div>
+    <details id="quality-interval"><summary>Estimated interval settings</summary>
     <label>Estimated recording interval<select id="interval-mode"><option value="auto">Auto (detected)</option><option value="manual">Manual</option></select></label>
     <label>Manual interval (seconds)<input id="interval" type="number" min="0.000001" step="any"></label>
-    <button class="wide" id="accept-interval">Use manual interval</button><p class="meta" id="interval-state"></p>
+    <button class="wide" id="accept-interval">Use manual interval</button><p class="meta" id="interval-state"></p></details>
     <label class="quality-location">Locate issue<select id="quality-issue"></select></label>
     <div class="compact-actions"><button id="quality-locate">Locate</button><button id="quality-prev">Previous</button><button id="quality-next">Next</button></div>
     <p role="status" class="meta" id="quality-position"></p></details>
@@ -60,7 +62,7 @@
         <label>Speed<select id="speed"><option value=".25">0.25&times;</option><option value=".5">0.5&times;</option><option value="1" selected>1&times;</option><option value="2">2&times;</option><option value="4">4&times;</option><option value="16">16&times;</option></select></label>
         <label title="Recorded follows timestamp differences. Fixed interval uses the active Auto or Manual recording interval. Sample-based uses one sample per second. This does not set the chart axis.">Timing<select id="timing"><option value="recorded">Recorded timing</option><option value="samples">Sample-based (1 sample/s)</option><option value="estimated">Fixed recording interval</option></select></label>
         <label class="inline"><input type="checkbox" id="loop">Loop</label>
-        <div class="compact-actions"><button id="play-set-start" title="Use the inspected sample as the first sample">Set start</button><button id="play-set-end" title="Use the inspected sample as the last sample">Set end</button><button id="play-reset">Reset range</button></div>
+        <div class="compact-actions"><button id="play-set-start" title="Use the inspected sample as the first sample">Set start</button><button id="play-set-end" title="Use the inspected sample as the last sample">Set end</button><button id="play-fit">Fit Playback Range</button><button id="play-reset">Reset range</button></div>
         <output id="play-range"></output>
         <span id="play-status" role="status"></span>
       </div>
@@ -76,6 +78,9 @@
   </section>
   <div id="resize-right" class="splitter" role="separator" tabindex="0" aria-label="Resize analysis" aria-orientation="vertical"></div>
   <aside class="analysis" id="analysis-panel">
+    <details id="section-general"><summary id="general-heading">General information</summary><div id="general-fields"></div></details>
+    <details id="section-signal-units"><summary>Signal engineering units</summary><div id="general-units"></div></details>
+    <details id="section-pid-tools"><summary>PID tools</summary>
     <details id="section-analysis"><summary><h2>PID analysis</h2></summary>
       <div class="analysis-controls">
         <label>Scope<select id="scope"><option value="whole">Whole capture</option><option value="window">Visible chart window</option></select></label>
@@ -92,6 +97,7 @@
       <p class="meta">Documentation only. These fields do not change analysis calculations.</p><div id="pid-fields"></div>
     </details>
     <details id="pid-compare"><summary>PID configuration comparison</summary><div id="pid-comparison" class="metrics-scroller"></div></details>
+    </details>
     <label class="notes">Report notes<textarea id="engineer-notes" rows="3" maxlength="10000"></textarea></label>
     <button class="wide" id="print">Print / PDF report</button>
   </aside>
@@ -111,6 +117,7 @@
 <section class="workspace-maintenance"><h3>Destructive Maintenance</h3><button type="button" id="clear-local">Clear Local Data</button></section>
 </div><p id="workspace-error" role="alert"></p></form></dialog>
 <input id="workspace-file" type="file" accept=".json,application/json" hidden>
+<dialog id="demo-dialog"><form method="dialog"><div class="section-heading"><h2>Demo Library</h2><button value="cancel">Close</button></div><p class="meta">Demos add captures to your workspace. Comparison styles and colors are stored in the capture files.</p><div class="menu-actions"><button id="demo-all" type="button">Load All Demos</button><a href="./demo-library.zip" download>Download All Demos (.zip)</a></div><h3>Synthetic examples</h3><div class="menu-actions"><button id="demo-pid" type="button">PID tuning comparison</button><button id="demo-production" type="button">Normal versus restricted production</button><button id="demo-wastewater" type="button">Wastewater lift station</button><button id="demo-quality" type="button">Recording Quality: Synthetic</button><button id="demo-original" type="button">Quick synthetic comparison</button></div><h3>Recorded Excel simulation</h3><p class="meta">Excel recorded synthetic inputs. Nominal rates describe the recorder setting. Recording stops and irregular intervals are preserved. Open Data quality to inspect them. The recorded quality example is a simulation export with known timestamp defects. It is not a healthy 4 Hz reference. The replacement nominal 4 Hz recording is pending.</p><div class="menu-actions"><button id="demo-simulation-1hz" type="button">Nominal 1 Hz</button><button id="demo-quality-recorded" type="button">Recording Quality: Recorded</button></div><p id="demo-error" role="alert"></p></form></dialog>
 <input id="workspace-append-file" type="file" accept=".json,application/json" hidden>
 <dialog id="workspace-replace-dialog"><form method="dialog"><div class="section-heading"><h2 id="workspace-replace-title">Replace workspace</h2></div><p id="workspace-replace-details"></p><div class="menu-actions"><button id="workspace-continue-save" type="button" class="primary">Save Workspace &amp; Continue</button><button id="workspace-continue-discard" type="button">Continue Without Saving</button><button id="workspace-continue-cancel" value="cancel" autofocus>Cancel</button></div></form></dialog><dialog id="workspace-name-dialog"><form method="dialog"><div class="section-heading"><h2>Save Workspace</h2><button value="cancel">Cancel</button></div><label>Filename<input id="workspace-name" type="text" maxlength="120"></label><p id="workspace-save-error" role="alert"></p><button id="workspace-save-file" type="button" class="primary">Download Workspace JSON</button></form></dialog>
 <dialog id="export-dialog"><form method="dialog"><div class="section-heading"><h2>Export CSV</h2><button value="cancel">Close</button></div><label>Capture<select id="export-capture-choice"></select></label><dl id="export-preview" class="download-facts"></dl><div class="menu-actions"><button type="button" id="export-capture">PID Capture CSV</button><button type="button" id="export-excel">Excel-compatible CSV</button><button type="button" id="export-generic">Generic annotated CSV</button></div><p id="export-error" role="alert"></p></form></dialog>
@@ -131,19 +138,19 @@
 <p id="table-error" role="alert"></p><button id="table-commit" class="primary" type="button">Create Capture</button>
 </form></dialog>
 <dialog id="raw-dialog"><form method="dialog"><div class="section-heading"><h2 id="raw-title">Raw data</h2><button value="cancel">Close</button></div><label>First sample on this page<input type="number" min="1" step="1" id="raw-first"></label><p id="raw-count" class="meta"></p><label>Original values as CSV. Select text to copy.<textarea id="raw-data" rows="16" readonly wrap="off"></textarea></label><div class="menu-actions"><button type="button" id="raw-back">Previous 200</button><button type="button" id="raw-next">Next 200</button></div></form></dialog>
-<dialog id="download-dialog"><form method="dialog"><div class="section-heading"><h2>Downloads</h2><button value="cancel">Close</button></div>
-<h3>Excel PID Capture &amp; Analysis Tool</h3>
+<dialog id="download-dialog"><form method="dialog"><div class="section-heading"><h2>Downloads &amp; About</h2><button value="cancel">Close</button></div>
+<p>Web V1.3.1</p><h3>Excel PID Capture &amp; Analysis Tool</h3>
 <dl class="download-facts">
   <dt>Release</dt><dd>V12.0</dd>
   <dt>Release asset</dt><dd><a href="https://github.com/supersnowhead/pid-analysis-workstation/releases/download/excel-v12.0/PID-Capture-Analysis-V12.0.xlsm">Download Excel PID Capture &amp; Analysis Tool: V12.0</a><br><span class="asset-name">PID-Capture-Analysis-V12.0.xlsm</span></dd>
   <dt>System requirements</dt><dd>Windows desktop Excel with VBA macros permitted by your organization. Live capture requires a supported, configured local data source.</dd>
   <dt>Setup</dt><dd>Verify the SHA-256 from the approved release notes. Open the workbook in desktop Excel and configure approved read-only acquisition sources for your installation.</dd>
-  <dt>Release notes</dt><dd><a href="./release-notes.html">Web V1.2 and Excel V12.0 release notes</a></dd>
+  <dt>Release notes</dt><dd><a href="./release-notes.html">Web and Excel release notes</a></dd>
 </dl></form></dialog>
 <dialog id="marker-dialog"><form method="dialog"><div class="section-heading"><h2>Marker</h2><button value="cancel">Close</button></div><label>Sample number<input id="marker-sample" type="number" min="1" step="1" required></label><label>Marker label<input id="marker-id" maxlength="60" required></label><label>Description<textarea id="marker-note" rows="4" maxlength="4000"></textarea></label><p role="alert" id="marker-error"></p><div class="menu-actions"><button id="marker-save" type="button">Save marker</button><button id="marker-delete" type="button">Delete marker</button></div></form></dialog>
 <dialog id="chart-menu"><form method="dialog"><div class="section-heading"><h2>Chart actions</h2><button value="cancel">Close</button></div><div class="menu-actions"><button type="button" id="menu-marker">Add marker here</button><button type="button" id="menu-align">Set alignment reference</button><button type="button" id="save-chart">Save chart image</button><button type="button" id="menu-print">Print / PDF report</button></div></form></dialog>
 <dialog id="grid-dialog"><form method="dialog"><div class="section-heading"><h2>Chart grid</h2><button value="cancel">Close</button></div><div id="grid-controls"></div><button type="button" id="grid-reset">Reset to default</button></form></dialog>
 <section id="print-details"></section>
 <script type="module" src="./app.mjs"></script>
-</body>
+<datalist id="pen-width-choices"><option value="0.25"></option><option value="0.5"></option><option value="0.75"></option><option value="1"></option><option value="1.25"></option><option value="1.5"></option><option value="1.75"></option><option value="2"></option><option value="2.25"></option><option value="2.5"></option><option value="2.75"></option><option value="3"></option><option value="3.25"></option><option value="3.5"></option><option value="3.75"></option><option value="4"></option></datalist></body>
 </html>
