@@ -233,7 +233,7 @@ export function drawTrend(canvas, captures, active, viewport, unit, cursor, mode
     const [y,h]=bands.get(group);
     ctx.save();ctx.beginPath();ctx.rect(left,y,pw,h);ctx.clip();
     ctx.strokeStyle=ctx.fillStyle=pen.color;ctx.lineWidth=pen.width;ctx.globalAlpha=c===active?1:.78;
-    ctx.setLineDash(pen.style==='inherit'?c.dash:lineStyles[pen.style]??[]);
+    ctx.setLineDash(lineStyles[pen.style]??[]);
     let count=0, firstX=0, firstY=0;
     const finish=()=>{if(count===1)ctx.fillRect(firstX-1,firstY-1,2,2);count=0;};
     ctx.beginPath();

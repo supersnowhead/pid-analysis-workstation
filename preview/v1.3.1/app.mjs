@@ -3,7 +3,7 @@ import { analyze, signalStatistics, measuredBandTime } from './analysis.mjs';
 import { coordinates, timeline, drawTrend, lowerBound, offset, label, inspectIndex, chartRangeValue, formatDuration, quickDuration } from './chart.mjs';
 import { assignedLane, exportAnnotated, exportReadiness, sampleModel, signalKey, styles, nextMarkerId, markerIdentifier, analysisMapping } from './workstation.mjs';
 import {fields as pidFields, importedMetadata, metadataValue, signalUnit} from './metadata.mjs';
-import { demoCSV } from './demo.mjs';
+
 
 const by = id => document.getElementById(id);
 const el = (tag, text, attributes = {}) => {
@@ -44,7 +44,7 @@ const columnName = (data, i) => String(data.header[i] || 'Column ' + (i + 1)) +
   (data.units[i] ? ' · ' + data.units[i] : '');
 const captureName = c => c.data.name;
 function penSwatch(c, pen, extraClass = '') {
-  const style = pen.style === 'inherit' ? ['solid','dash','dot','dashdot'][(c.id - 1) % 4] : pen.style;
+  const style = pen.style === 'inherit' ? 'solid' : pen.style;
   const swatch = el('span', undefined, {class: ['swatch', style, extraClass].filter(Boolean).join(' '), 'aria-hidden':'true'});
   swatch.style.setProperty('--swatch', pen.color);
   return swatch;
@@ -105,8 +105,7 @@ function add(data, variant) {
   let suffix = 2;
   while (captures.some(c => c.data.name === data.name)) data.name = base + " (" + suffix++ + ")";
   const mapping = defaultMapping(data);
-  const c = { data, interval:null, intervalMode:'auto',manualInterval:null,pidConfirmed:variant!==undefined,reference:-1,pid:{},pidOrigins:{},importedPID:importedMetadata(data),signalUnits:{},playRange:[null,null], visible: true, id: ++serial, color: palette[(serial-1) % palette.length],
-    dash: [[], [7, 4], [2, 4], [10, 3, 2, 3]][(serial-1) % 4] };
+  const c = { data, interval:null, intervalMode:'auto',manualInterval:null,pidConfirmed:variant!==undefined,reference:-1,pid:{},pidOrigins:{},importedPID:importedMetadata(data),signalUnits:{},playRange:[null,null], visible: true, id: ++serial, color: palette[(serial-1) % palette.length] };
   rebuild(c, mapping);
   const suggestions = [...new Set([mapping.sp, mapping.pv, mapping.cv,
     ...data.header.map((_, i) => i).filter(i => ![mapping.time, mapping.marker, mapping.note].includes(i)
@@ -119,11 +118,6 @@ function add(data, variant) {
   });
   c.axes = [0, 1].map(i => ({manual:false, min:0, max:100,...data.axes[i]}));
   c.lanes=Array.from({length:5},()=>({manual:false,min:0,max:100}));
-  if (captures.length) for (const pen of c.pens) {
-    const key=signalKey(c,pen);
-    const prior=key&&captures.flatMap(other=>other.pens.filter(candidate=>signalKey(other,candidate)===key))[0];
-    if(prior&&pen.defaultColor)pen.color=prior.color;
-  }
   captures.push(c);
   return c;
 }
@@ -307,7 +301,7 @@ function renderLegend(){
       const wrap=el('div',undefined,{class:'legend-group'});
       if(legendCaptures.length>1)wrap.append(el('strong',c.data.name,{title:c.data.name}));
       for(const {pen,group} of bounds.traces.filter(t=>t.c===c)){
-        const dash=pen.style==='inherit' ? ['solid','dash','dot','dashdot'][(c.id-1)%4] : pen.style;
+        const dash=pen.style==='inherit' ? 'solid' : pen.style;
         const swatch=penSwatch(c,pen);
         const units=signalUnit(c,pen.column);
         const title=pen.name+(units?' ['+units+']':'')+(mode()==='stack'?'':group?' · R':' · L');
@@ -392,7 +386,7 @@ function renderCaptures() {
     visible.onchange = () => { c.visible = visible.checked; if(!c.visible&&playing?.c===c)pausePlayback();renderMarkers();renderPIDComparison();updateTrend(true); };
     const choose = el('button',undefined,{'aria-pressed': c===selected,title:captureName(c)});
     const names={solid:'solid',dash:'dashed',dot:'dotted',dashdot:'dash-dot'};
-    const stylesShown=[...new Set(c.pens.filter(p=>p.visible&&p.column>=0).map(p=>names[p.style==='inherit'?['solid','dash','dot','dashdot'][(c.id-1)%4]:p.style]))];
+    const stylesShown=[...new Set(c.pens.filter(p=>p.visible&&p.column>=0).map(p=>names[p.style==='inherit'?'solid':p.style]))];
     const description=stylesShown.length>1?'mixed styles ('+stylesShown.join(', ')+')':stylesShown[0]??'no visible pens';
     choose.append(el('strong',captureName(c)),el('small',label(c.data.rows.length,0)+' samples · '+description));
     choose.onclick = () => { selected=c;status('');renderPanels(); };
@@ -597,12 +591,6 @@ function openMapping() {
   };
   if (!by('mapping-dialog').open) by('mapping-dialog').showModal();
 }
-function loadDemo() {
-  const base=add(importCSV(demoCSV(0),'Loop A · Baseline'),0);
-  add(importCSV(demoCSV(1),'Loop A · Adjusted'),1);
-  selected=base;fit();renderPanels();
-  status('Synthetic comparison added. Existing captures were kept.');
-}
 async function importFiles(files) {
   let success=0;
   const errors=[];
@@ -619,50 +607,30 @@ const demoGroups={
   'demo-pid':['pid-before','pid-after'],
   'demo-production':['production-normal','production-restricted'],
   'demo-wastewater':['wastewater'],
-  'demo-simulation':['simulation-1hz','simulation-4hz'],
   'demo-simulation-1hz':['simulation-1hz'],
-  'demo-simulation-4hz':['simulation-4hz'],
+  'demo-original':['quick-baseline','quick-adjusted'],
+  'demo-quality':['recording-quality'],
 };
+demoGroups['demo-all']=[...new Set(Object.values(demoGroups).flat())];
 by('demo').onclick=()=>{
   by('demo-error').textContent='';
   by('demo-dialog').showModal();
-};
-by('demo-original').onclick=()=>{by('demo-dialog').close();closeWorkspace();loadDemo();};
-by('demo-quality').onclick=()=>{
-  const text='Time,Signal\n0,11\n1,12\n2,13\n3,14\n15,16\n16,17\n16,18\n15.5,19\n17,\n,20\nbad,21\n18,invalid\n19,22';
-  importText(text,'Synthetic recording-quality exercise');
-  by('demo-dialog').close();closeWorkspace();
 };
 for(const [button,ids] of Object.entries(demoGroups))by(button).onclick=async()=>{
   const dialog=by('demo-dialog'),buttons=dialog.querySelectorAll('button[type="button"]');
   for(const button of buttons)button.disabled=true;
   try{
     const demos=await Promise.all(ids.map(async id=>(await import('./demos/'+id+'.mjs')).default));
-    const inputs=demos.map(demo=>[demo,importCSV(demo.text,demo.name)]);
+    const restored=restoreCaptures({format:'PID-WORKSPACE',version:1,captures:demos.map(readCaptureCSV)});
     if(!dialog.open)return;
-    let first=null;
-    for(const [demo,data] of inputs){
-      const capture=add(data);
-      capture.pidConfirmed=demo.confirmed;
-      capture.pid={...demo.pid};
-      capture.markers=demo.markers.length?demo.markers:capture.markers;
-      for(const pen of capture.pens){
-        pen.style=demo.style?'dash':'solid';
-        const match=first?.pens.find(other=>other.column>=0&&other.column===pen.column);
-        if(match)pen.color=match.color;
-        pen.defaultColor=false;
-      }
-      first??=capture;
-    }
-    selected=first;
-    unit='elapsed';by('unit').value=unit;
+    appendCaptures(restored);
+    selected=restored[0];unit=selected.quality.recorded.length?'elapsed':'sample';by('unit').value=unit;
     fit();renderPanels();
     dialog.close();closeWorkspace();
-    status(demos[0].provenance+' demo added. Existing captures were kept.');
+    status('Demo captures added. Existing captures were kept.');
   }catch(error){by('demo-error').textContent='The demo could not be loaded: '+error.message;}
   finally{for(const button of buttons)button.disabled=false;}
 };
-
 by('import').onclick=()=>by('files').click();
 by('files').onchange=event=>{importFiles([...event.target.files]);event.target.value='';};
 by('drop').ondragover=event=>event.preventDefault();
@@ -1618,7 +1586,7 @@ function restoreCaptures(record){
     if(!Array.isArray(saved.markers)||!saved.markers.every(m=>m&&integer(m.index,0,data.rows.length-1)&&
         ['string','number','boolean'].includes(typeof m.id)&&['string','number','boolean'].includes(typeof m.note)))
       throw Error('Workspace annotations are invalid.');
-    const c={data,id:saved.id,editable:saved.editable===true&&!data.epoch,color:palette[(saved.id-1)%palette.length],dash:[[],[7,4],[2,4],[10,3,2,3]][(saved.id-1)%4],
+    const c={data,id:saved.id,editable:saved.editable===true&&!data.epoch,color:palette[(saved.id-1)%palette.length],
       visible:saved.visible!==false,reference:integer(saved.reference,-1,data.rows.length-1)?saved.reference:-1,
       interval:null,intervalMode:saved.intervalMode==='manual'||saved.intervalMode===undefined&&saved.interval>0?'manual':'auto',
       manualInterval:num(saved.manualInterval??saved.interval,0.000001,Number.MAX_VALUE/Math.max(1,data.rows.length))?saved.manualInterval??saved.interval:null,
@@ -1642,7 +1610,6 @@ function appendCaptures(restored){
     }
     c.id=++serial;
     c.color=palette[(serial-1)%palette.length];
-    c.dash=[[],[7,4],[2,4],[10,3,2,3]][(serial-1)%4];
     captures.push(c);
   }
   selected=restored.at(-1)??selected;
