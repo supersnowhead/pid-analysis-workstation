@@ -177,14 +177,16 @@ export function tableCSV(headings, rows) {
     throw Error('Enter at least one sample with the same number of cells as the headings.');
   const encode=row=>row.map(value=>'"'+String(value??'').replaceAll('"','""')+'"').join(',');
   const text=[encode(names),...rows.map(encode)].join('\r\n')+'\r\n';
+  if(!rows.some(row=>row.some(value=>number(value)!==null)))
+    throw Error('No numeric signal values were found. Enter numbers in at least one signal column to create a chart. Text columns can remain.');
   const data=importCSV(text);
   const mapping=defaultMapping(data);
   if(data.epoch||data.headerless||data.header.length!==names.length)
     throw Error('Use descriptive column headings.');
   if(!data.rows.some(row=>row.some((value,column)=>column!==mapping.time&&number(value)!==null)))
     throw Error('Enter a numeric value in at least one signal column.');
-  if(mapping.time>=0&&data.rows.some(row=>row[mapping.time].trim()&&timestamp(row[mapping.time])===null))
-    throw Error('Correct invalid timestamps or rename the time column to treat it as an ordinary signal.');
+  const invalid=mapping.time<0?-1:data.rows.findIndex(row=>row[mapping.time].trim()&&timestamp(row[mapping.time])===null);
+  if(invalid>=0)throw Error('Correct the invalid timestamp in sample '+(invalid+1)+' or rename the time column to treat it as an ordinary signal.');
   return data;
 }
 

@@ -92,7 +92,23 @@ function markersByRow(c) {
   return map;
 }
 
+export function exportReadiness(c, excel){
+  if(new Set(c.markers.map(marker=>marker.index)).size!==c.markers.length)
+    return 'This format holds one marker per sample. Use PID Capture CSV to keep all markers.';
+  if(!excel)return '';
+  if(c.data.rows.length>99999)return 'The Excel importer supports up to 99,999 samples.';
+  if(!c.data.epoch)return 'The current Excel format requires its fixed channel layout and recorded Excel timestamps. Save this capture as PID Capture CSV.';
+  if(!Number.isFinite(c.quality.recorded[0]?.time))return 'Excel-compatible export needs recorded timestamps.';
+  const original=defaultMapping(c.data);
+  if(c.mapping.time!==original.time||c.mapping.mode!==original.mode)return 'Restore the original Excel timestamp mapping to export exact timestamps.';
+  if(c.markers.some(marker=>marker.source!=='Excel'&&(!Number.isInteger(number(marker.id))||number(marker.id)<1)))
+    return 'Excel marker numbers must be positive integers.';
+  return '';
+}
+
 export function exportAnnotated(c, excel) {
+  const blocker=exportReadiness(c,excel);
+  if(blocker)throw Error(blocker);
   const markers = markersByRow(c);
   if (!excel) {
     // Neutralize spreadsheet formulas in generic text while keeping numeric cells numeric.
@@ -104,12 +120,6 @@ export function exportAnnotated(c, excel) {
     ]);
   }
   const data = c.data;
-  if (data.rows.length > 99999) throw Error('The Excel importer supports up to 99,999 samples.');
-  if (!data.epoch) throw Error('Excel-compatible export requires an imported PIDV11DATA capture to preserve the Excel A:P roles. Use annotated CSV or Save Workspace for other datasets.');
-  if (!Number.isFinite(c.quality.recorded[0]?.time)) throw Error('Excel-compatible export requires recorded timestamps.');
-  const original = defaultMapping(data);
-  if (c.mapping.time !== original.time || c.mapping.mode !== original.mode)
-    throw Error('Restore the original Excel timestamp mapping to export exact timestamps.');
   const wireFields=tag=>data.records.find(row=>row[0]===tag);
   const head=wireFields('HEAD').slice(0,17);
   const unitRow=wireFields('UNIT')?.slice(0,17)??['UNIT',...Array(16).fill('T:')];

@@ -1,7 +1,7 @@
 import { importCSV, defaultMapping, number, readCaptureCSV, writeCaptureCSV, readDelimited, tableCSV } from './csv.mjs';
-import { analyze } from './analysis.mjs';
-import { coordinates, timeline, drawTrend, lowerBound, offset, label, inspectIndex, chartRangeValue } from './chart.mjs';
-import { assignedLane, exportAnnotated, sampleModel, signalKey, styles, nextMarkerId, markerIdentifier, analysisMapping } from './workstation.mjs';
+import { analyze, signalStatistics, measuredBandTime } from './analysis.mjs';
+import { coordinates, timeline, drawTrend, lowerBound, offset, label, inspectIndex, chartRangeValue, formatDuration, quickDuration } from './chart.mjs';
+import { assignedLane, exportAnnotated, exportReadiness, sampleModel, signalKey, styles, nextMarkerId, markerIdentifier, analysisMapping } from './workstation.mjs';
 import {fields as pidFields, importedMetadata, metadataValue, signalUnit} from './metadata.mjs';
 import { demoCSV } from './demo.mjs';
 
@@ -31,6 +31,10 @@ let bounds = { left: 63, width: 1 };
 let playbackPoint=null;
 let drag = null;
 let measurement=null, measurementUnit=null, measuringCursor=null;
+let measurementFractions=null, measurementStatsTimer=null;
+const hiddenMeasurements=new Set();
+let chartReferenceId=null;
+let workspaceName='';
 const canvas = by('trend');
 const status = (message, error = false) => {
   by('status').textContent = message;
@@ -119,7 +123,6 @@ function add(data, variant) {
     const key=signalKey(c,pen);
     const prior=key&&captures.flatMap(other=>other.pens.filter(candidate=>signalKey(other,candidate)===key))[0];
     if(prior&&pen.defaultColor)pen.color=prior.color;
-    if(prior&&pen.style==='solid')pen.style='inherit';
   }
   captures.push(c);
   return c;
@@ -148,6 +151,21 @@ function importText(text, name) {
 
 const mode = () => by('chart-mode').value;
 const activeCaptures = (axis=unit) => captures.filter(c => c.visible && coordinates(c,axis).length);
+const chartReference=(axis=unit)=>{
+  const displayed=activeCaptures(axis);
+  return displayed.find(c=>c.id===chartReferenceId)??displayed[0]??null;
+};
+function refreshChartReference(){
+  const picker=by('chart-reference'), ref=chartReference();
+  const displayed=activeCaptures();
+  picker.replaceChildren(...displayed.map(c=>option(c.id,c.data.name)));
+  picker.disabled=displayed.length<2;
+  picker.value=ref?.id??'';
+  by('capture-title').textContent=displayed.length===1?ref.data.name:displayed.length?'Trend comparison · '+displayed.length+' captures':'Trend comparison';
+}
+by('chart-reference').onchange=()=>{
+  pausePlayback();chartReferenceId=Number(by('chart-reference').value);updateTrend(true);
+};
 function fullRange(axis){
   const active=activeCaptures(axis);
   return active.length?[Math.min(...active.map(c=>coordinates(c,axis)[0]-offset(c,axis))),
@@ -168,13 +186,19 @@ function updateTrend(updateMetrics = false) {
   const estimated=by('unit').querySelector('option[value="estimated"]');
   estimated.disabled=!captures.some(c=>c.visible&&c.interval>0);
   if(unit==='estimated'&&estimated.disabled){unit='sample';by('unit').value=unit;cursor=null;}
+  const clock=by('unit').querySelector('option[value="clock"]');
+  clock.disabled=!activeCaptures('clock').length;
+  if(unit==='clock'&&clock.disabled){unit=activeCaptures('elapsed').length?'elapsed':'sample';by('unit').value=unit;view=fullRange(unit)??[0,1];}
   if(measurement&&measurementUnit!==unit) clearMeasurement();
+  if(measurementFractions)measurement=measurementFractions.map(value=>value===null?null:view[0]+value*(view[1]-view[0]));
   if (!frame) frame = requestAnimationFrame(() => {
     frame = 0;
-    const range=selected?.visible?selected.playRange.map(row=>row==null?null:pointAt(selected,row)):[];
-    const highlight=qualityPointer?.c===selected?qualityPointer.points.map(row=>pointAt(selected,row)):[];
-    bounds = drawTrend(canvas, captures, selected, view, unit, cursor,mode(),
-      {grid:preferences.grid,range,highlight,measurement});
+    const ref=chartReference();
+    const range=ref?ref.playRange.map(row=>row==null?null:pointAt(ref,row)):[];
+    const highlight=qualityPointer?.c.visible?qualityPointer.points.map(row=>pointAt(qualityPointer.c,row)):[];
+    bounds = drawTrend(canvas, captures, ref, view, unit, cursor,mode(),
+      {grid:preferences.grid,range,highlight,measurement,
+        measurementDuration:measurementSpan(ref),playbackDuration:playbackSpan(ref)});
     renderLegend();
     renderCursor();renderPlayback();renderMeasurement();
     for(const output of by('axis-settings').querySelectorAll('output')){
@@ -183,7 +207,7 @@ function updateTrend(updateMetrics = false) {
       if(output.textContent!==text)output.textContent=text;
     }
   });
-  if (updateMetrics) { renderMetrics();scheduleSave(); }
+  if (updateMetrics) { refreshChartReference();renderMetrics();scheduleSave(); }
 }
 
 function captureInspection(c, axis=cursor, useInspector=true) {
@@ -200,11 +224,31 @@ function pointAt(c,row) {
   const time=c.quality.rows[row]?.time;
   return (unit==='sample'?row:unit==='estimated'?row*c.interval:time-c.origin)-offset(c,unit);
 }
+function measurementSpan(ref){
+  if(!measurement?.every(Number.isFinite))return '';
+  const [a,b]=measurement;
+  if(unit==='estimated')return quickDuration(a,b,'estimated');
+  if(unit==='sample'){
+    const capture=[ref,...activeCaptures()].filter(Boolean).find(c=>measurement.every(point=>captureInspection(c,point,false).sample));
+    if(!capture)return 'Sample endpoints unavailable';
+    const [first,last]=measurement.map(point=>captureInspection(capture,point,false).sample);
+    if(Number.isFinite(first?.time)&&Number.isFinite(last?.time))return quickDuration(first.time,last.time,'recorded');
+    return quickDuration(first.row,last.row,'sample');
+  }
+  return quickDuration(a,b,'recorded axis');
+}
+function playbackSpan(ref){
+  if(!ref||ref.playRange.some(row=>row===null))return '';
+  const [a,b]=ref.playRange;
+  if(by('timing').value==='estimated'&&ref.interval>0)return quickDuration(a*ref.interval,b*ref.interval,'estimated');
+  const [first,last]=[a,b].map(row=>ref.index[row]?.time);
+  return Number.isFinite(first)&&Number.isFinite(last)?quickDuration(first,last,'recorded'):quickDuration(a,b,'sample');
+}
 function recordedLabel(c,sample) {
-  if (!Number.isFinite(sample.time)) return '—';
+  if (!Number.isFinite(sample.time)) return 'Unavailable';
   const raw=c.data.rows[sample.row][c.mapping.time];
-  const stamp=(c.data.epoch||['1900','1904'].includes(c.mapping.mode))?formatClock(sample.time):null;
-  return stamp?stamp.replace('Z',' (Excel clock)'):String(raw);
+  const stamp=excelClock(c)?formatClock(sample.time,false):null;
+  return stamp?stamp+' (Excel clock)':String(raw).replace(/(:\d{2})\.(\d+)/,(_,time,fraction)=>time+(fraction.replace(/0+$/,'')?'.'+fraction.replace(/0+$/,''):''));
 }
 function renderCursor() {
   const panel = by('cursor'), floating=by('floating-inspector');
@@ -216,21 +260,30 @@ function renderCursor() {
   }
   const entries=activeCaptures().map(c=>[c,captureInspection(c)]);
   const signals=new Map();
-  const key=(c,p)=>mode()==='stack'&&assignedLane(c,p,selected)>=0?'lane:'+assignedLane(c,p,selected):signalKey(c,p)||c.id+':'+p.column;
   const pens=c=>c.pens.filter(p=>p.visible&&p.column>=0);
-  for (const [c] of [...entries].sort(([a],[b])=>Number(b===selected)-Number(a===selected)))
-    for(const p of pens(c)) if((mode()!=='stack'||assignedLane(c,p,selected)>=0)&&!signals.has(key(c,p)))signals.set(key(c,p),p.name);
-  const ordered=[...signals].sort(([a],[b])=>mode()==='stack'&&a.startsWith('lane:')&&b.startsWith('lane:')?Number(a.slice(5))-Number(b.slice(5)):0);
+  const indexedPens=c=>{
+    const result=new Map(),occurrences=new Map();
+    for(const pen of pens(c)){
+      const key=signalKey(c,pen)||c.id+':'+pen.column;
+      const ordinal=(occurrences.get(key)??0)+1;
+      occurrences.set(key,ordinal);result.set(JSON.stringify([key,ordinal]),pen);
+    }
+    return result;
+  };
+  const columns=new Map(entries.map(([c])=>[c,indexedPens(c)]));
+  for(const indexed of columns.values())for(const [key,pen] of indexed)
+    if(!signals.has(key))signals.set(key,pen.name);
+  const ordered=[...signals];
   const table=el('table'), head=table.createTHead().insertRow();
-  for(const title of ['Capture','Sample','Recorded time',...ordered.map(([key,title])=>key.startsWith('lane:')?'L'+(Number(key.slice(5))+1)+' '+title:title)])head.append(el('th',title,{scope:'col'}));
+  for(const title of ['Capture','Sample','Recorded time',...signals.values()])head.append(el('th',title,{scope:'col'}));
   const body=table.createTBody();
   for(const [c,{sample,inGap}] of entries){
     const row=body.insertRow(), source=sample?c.data.rows[sample.row]:[];
-    const indexed=new Map(pens(c).map(p=>[key(c,p),p]));
-    row.append(el('th',captureName(c),{scope:'row'}),el('td',sample?'#'+(sample.row+1):'—'),el('td',sample?recordedLabel(c,sample):inGap?'Recording gap':'—'));
+    const indexed=columns.get(c);
+    row.append(el('th',captureName(c),{scope:'row'}),el('td',sample?'#'+(sample.row+1):'Unavailable'),el('td',sample?recordedLabel(c,sample):inGap?'Recording gap':'Unavailable'));
     for(const [signal] of ordered){
       const pen=indexed.get(signal);
-      const value=el('td',sample&&pen?label(number(source[pen.column])??NaN):'—');
+      const value=el('td',sample&&pen?label(number(source[pen.column])??NaN):'Unavailable');
       if(sample&&pen)value.prepend(penSwatch(c,pen,'inspector-swatch'));
       row.append(value);
     }
@@ -270,25 +323,26 @@ function renderLegend(){
     groupUnits.get(group).add(signalUnit(c,pen.column)||'units unspecified');
   }
   const groups=[...groupUnits].map(([group,units])=>(mode()==='stack'?'Lane '+(group+1):group?'Right':'Left')+
-    (units.size>1?' — Mixed units ('+[...units].join(' / ')+')':' — '+[...units][0]));
+    (units.size>1?' axis: Mixed units ('+[...units].join(' / ')+')':' axis: '+[...units][0]));
   const descriptions={
     sample:'Sample Number is the sequential recorded position.',
-    clock:selected?.hasClock?'Recorded Date & Time is the timestamp recorded with each sample.':'This capture has no calendar date and time. The chart shows recorded elapsed time.',
+    clock:'Calendar time places captures at their recorded dates. Use elapsed time to compare aligned captures.',
     elapsed:'Recorded Elapsed Time measures actual time from recording start or the selected reference.',
     estimated:'Estimated Elapsed Time uses sample position and the active Auto or Manual interval.'
   };
-  const hidden=mode()==='stack'?activeCaptures().reduce((sum,c)=>sum+c.pens.filter(p=>p.visible&&p.column>=0&&assignedLane(c,p,selected)<0).length,0):0;
+  const hidden=mode()==='stack'?activeCaptures().reduce((sum,c)=>sum+c.pens.filter(p=>p.visible&&p.column>=0&&assignedLane(c,p,chartReference())<0).length,0):0;
   const message=[...groups,hidden?hidden+' unassigned signals. Select their capture and set a lane.':'',
     descriptions[unit],groups.some(group=>group.includes('Mixed units'))?'Mixed-unit signals share a display axis only.':'',unit==='elapsed'||unit==='clock'?'Chart lines break across recording gaps.':''].filter(Boolean).join(' · ');
   const note=by('scale-note');if(note.textContent!==message)note.textContent=message;
   by('unit').title=descriptions[unit];
 }
-by('chart-info').onclick=event=>{
+function showChartDetails(show){
   const note=by('scale-note');
-  note.hidden=!note.hidden;
-  event.currentTarget.textContent=note.hidden?'Show Chart Details':'Hide Chart Details';
-  event.currentTarget.setAttribute('aria-expanded',String(!note.hidden));
-};
+  note.hidden=!show;
+  by('chart-info').textContent=show?'Hide Chart Details':'Show Chart Details';
+  by('chart-info').setAttribute('aria-expanded',String(show));
+}
+by('chart-info').onclick=()=>showChartDetails(by('scale-note').hidden);
 
 function renderMetrics() {
   const metrics = by('metrics');
@@ -337,15 +391,18 @@ function renderCaptures() {
     const visible = toggle(c.visible,'Show ' + captureName(c));
     visible.onchange = () => { c.visible = visible.checked; if(!c.visible&&playing?.c===c)pausePlayback();renderMarkers();renderPIDComparison();updateTrend(true); };
     const choose = el('button',undefined,{'aria-pressed': c===selected,title:captureName(c)});
-    choose.append(el('strong',captureName(c)),el('small',label(c.data.rows.length,0) + ' samples' + (c.dash.length ? ' · dashed' : ' · solid')));
-    choose.onclick = () => { pausePlayback();selected=c;status('');renderPanels(); };
+    const names={solid:'solid',dash:'dashed',dot:'dotted',dashdot:'dash-dot'};
+    const stylesShown=[...new Set(c.pens.filter(p=>p.visible&&p.column>=0).map(p=>names[p.style==='inherit'?['solid','dash','dot','dashdot'][(c.id-1)%4]:p.style]))];
+    const description=stylesShown.length>1?'mixed styles ('+stylesShown.join(', ')+')':stylesShown[0]??'no visible pens';
+    choose.append(el('strong',captureName(c)),el('small',label(c.data.rows.length,0)+' samples · '+description));
+    choose.onclick = () => { selected=c;status('');renderPanels(); };
     const remove = el('button','×',{class:'remove','aria-label':'Remove ' + captureName(c)});
     remove.onclick = () => { if(playing?.c===c)pausePlayback();captures.splice(captures.indexOf(c),1); if (selected===c) selected=captures.at(-1)??null; fit(); renderPanels(); };
     card.append(visible,choose,remove); panel.append(card);
   }
 }
 
-function updatePens() { updateTrend();renderQuality();scheduleSave(); }
+function updatePens() { updateTrend();renderCaptures();renderQuality();scheduleSave(); }
 
 function renderPens() {
   const grid = by('pen-grid'), settings = by('axis-settings');
@@ -405,7 +462,7 @@ function renderPens() {
       const label=el('label',text);label.append(input);return label;
     };
     const preset=el('select',undefined,{'aria-label':side+' preset'});
-    preset.append(option('','Custom'),...['100','60','200'].map(n=>option(n,'0–'+n)));
+    preset.append(option('','Custom'),...['100','60','200'].map(n=>option(n,'0 to '+n)));
     const apply=el('button','Apply',{'aria-label':'Apply '+side+' scale'});
     const enable=()=>{
       const manual=type.value==='manual';
@@ -480,17 +537,16 @@ function renderMarkers() {
   by('edit-table').textContent=selected?.editable?'Edit selected table':'Make editable copy';
 }
 function renderPanels() {
-  by('capture-title').textContent=selected?captureName(selected):'Trend comparison';
+  for(const [id,title] of [['pen-heading','Pen configuration'],['quality-heading','Data quality'],['pid-heading','PID Configuration & Test Information']])
+    {by(id).textContent=title+(selected?': '+selected.data.name:'');by(id).title=selected?.data.name??'';}
   by('mapping').disabled=!selected;
-  const clock=by('unit').querySelector('option[value="clock"]');
-  clock.disabled=!selected?.hasClock;
-  if(unit==='clock'&&clock.disabled){unit='elapsed';by('unit').value=unit;}
   qualityPointer=null;
   renderCaptures();renderPens();renderMarkers();renderQuality();renderPID();updateTrend(true);
 }
 function openMapping() {
   if (!selected) return;
   const c=selected, panel=by('map-fields');
+  by('mapping-title').textContent='Column mapping: '+c.data.name;
   panel.replaceChildren();
   const fields = {};
   for (const [key,text] of [['time','Timestamp'],['sp','Setpoint'],['pv','Process value'],['cv','Controller output'],['marker','Marker number'],['note','Marker description']]) {
@@ -509,7 +565,7 @@ function openMapping() {
       if(col<0)continue;
       const th=el('th',input.getAttribute('aria-label'),{scope:'row'});
       body.insertRow().append(th,el('td',columnName(c.data,col)),
-        el('td',c.data.rows.slice(0,3).map(sample=>String(sample[col]??'—').slice(0,65)).join(' / ')));
+        el('td',c.data.rows.slice(0,3).map(sample=>String(sample[col]??'Unavailable').slice(0,65)).join(' / ')));
     }
     preview.replaceChildren(el('p','Preview of the selected source columns from the first three recorded rows.',{class:'meta'}),table);
   };
@@ -531,9 +587,10 @@ function openMapping() {
     const confirmed=by('confirm-pid').checked;
     const roles=[mapping.sp,mapping.pv,mapping.cv].filter(col=>col>=0);
     if(confirmed&&new Set(roles).size!==roles.length){by('mapping-error').textContent='Assign distinct source columns to the PID roles.';return;}
-    pausePlayback();c.pidConfirmed=confirmed;
+    if(c===playing?.c)pausePlayback();
+    c.pidConfirmed=confirmed;
     rebuild(c,mapping);
-    if(!coordinates(c,unit).length){unit=c.quality.recorded.length?'elapsed':'sample';by('unit').value=unit;fit();}
+    if(!activeCaptures(unit).length){unit=activeCaptures('elapsed').length?'elapsed':'sample';by('unit').value=unit;fit();}
     by('mapping-dialog').close();renderPanels();
     status(c.mapping.time<0?'Sample Number is available without timestamps.':
       label(c.quality.recorded.length,0)+' of '+label(c.data.rows.length,0)+' rows have valid timestamps.');
@@ -561,6 +618,7 @@ by('drop').ondragover=event=>event.preventDefault();
 by('drop').ondrop=event=>{event.preventDefault();importFiles([...event.dataTransfer.files]);};
 by('paste').onclick=()=>{by('paste-error').textContent='';by('paste-dialog').showModal();by('clipboard').focus();};
 by('paste-example').onclick=()=>{
+  if(by('clipboard').value.trim()&&!confirm('Replace the text currently entered?'))return;
   by('clipboard').value='Timestamp,SP,PV,CV\n2026-01-15 09:00:00.000Z,50,48.2,35\n2026-01-15 09:00:00.500Z,50,48.8,36';
   by('paste-error').textContent='';
 };
@@ -622,39 +680,124 @@ by('unit').onchange=event=>{
   pausePlayback();unit=next;fit();
 };
 by('full').onclick=fit;
-const clockBase=()=>selected?.visible&&selected.hasClock?selected.origin+offset(selected,'clock'):NaN;
-function formatClock(seconds){
+const clockBase=()=>activeCaptures('clock').length?0:NaN;
+let rangeDefaults=[];
+const excelClock=c=>!!c&&(!!c.data.epoch||['1900','1904'].includes(c.mapping.mode));
+function formatClock(seconds,zone=true){
   const whole=Math.floor(seconds);
   const micros=Math.round((seconds-whole)*1e6);
   const stamp=new Date((whole+Math.floor(micros/1e6))*1000);
-  return Number.isFinite(+stamp)?stamp.toISOString().slice(0,19).replace('T',' ')+'.'+String(micros%1e6).padStart(6,'0')+'Z':'';
+  const digits=String(micros%1e6).padStart(6,'0').replace(/0+$/,'');
+  return Number.isFinite(+stamp)?stamp.toISOString().slice(0,19).replace('T',' ')+(digits?'.'+digits:'')+(zone?'Z':''):'';
 }
-function fillRange(){
+let timePickerTarget=null;
+function dismissTimePicker(returnFocus=false){
+  by('range-clock-picker').hidden=true;
+  if(timePickerTarget){
+    const button=by('range-'+timePickerTarget+'-pick');
+    button.setAttribute('aria-expanded','false');
+    if(returnFocus)button.focus();
+  }
+  timePickerTarget=null;
+}
+for(const [part,size] of [['hour',24],['minute',60],['second',60]])
+  by('range-'+part).replaceChildren(...Array.from({length:size},(_,i)=>option(String(i).padStart(2,'0'),String(i).padStart(2,'0'))));
+for(const edge of ['start','end'])by('range-'+edge+'-pick').onclick=()=>{
+  dismissTimePicker();timePickerTarget=edge;
+  const parts=/(?:^|T| )(\d\d):(\d\d)(?::(\d\d))?/.exec(by('range-'+edge).value);
+  ['hour','minute','second'].forEach((part,i)=>{by('range-'+part).value=parts?.[i+1]??'00';});
+  by('range-clock-title').textContent=edge==='start'?'Pick start time':'Pick end time';
+  by('range-clock-picker').hidden=false;by('range-'+edge+'-pick').setAttribute('aria-expanded','true');by('range-hour').focus();
+};
+by('range-use-time').onclick=()=>{
+  if(!timePickerTarget)return;
+  const field=by('range-'+timePickerTarget);
+  const enteredDate=/^\d{4}-\d\d-\d\d(?=[T ])/.exec(field.value.trim());
+  if(enteredDate)by('range-'+timePickerTarget+'-date').value=enteredDate[0];
+  const offset=/(Z|[+-]\d\d:?\d\d)$/i.exec(field.value)?.[0]??'';
+  field.value=['hour','minute','second'].map(part=>by('range-'+part).value).join(':')+offset;
+  dismissTimePicker(true);
+};
+by('range-cancel-time').onclick=()=>dismissTimePicker(true);
+by('range-dialog').addEventListener('close',()=>dismissTimePicker());
+function fillRange(requested){
+  dismissTimePicker();
   const axis=by('range-unit').value;
-  const [start,end]=(axis===unit?view:fullRange(axis))??[0,1];
-  const display=value=>axis==='clock'?formatClock(clockBase()+value):
-    axis==='sample'?String(Math.max(1,Math.round(value)+1)):String(value);
-  by('range-start').value=display(start);
-  by('range-end').value=display(end);
+  const extent=fullRange(axis);
+  const [start,end]=requested??(axis===unit?view:extent)??[0,1];
+  const ref=chartReference(axis),neutral=excelClock(ref);
+  const display=value=>axis==='clock'?formatClock(value,!neutral):
+    axis==='sample'?String(Math.round(value)+1):formatDuration(value,.1).replace('−','-');
+  rangeDefaults=[];
+  for(const [name,value] of [['start',start],['end',end]]){
+    const field=by('range-'+name), date=by('range-'+name+'-date');
+    const showDate=axis==='clock';
+    by('range-'+name+'-calendar').hidden=!showDate;
+    by('range-'+name+'-pick').hidden=!showDate;
+    by('range-'+name+'-label').textContent=(name==='start'?'Start':'End')+(showDate?' time':'');
+    field.inputMode=axis==='sample'?'numeric':'text';
+    field.value=display(value);
+    if(showDate){
+      const [day,clock]=field.value.split(' ');
+      date.value=day;date.min=formatClock(extent[0]).slice(0,10);date.max=formatClock(extent[1]).slice(0,10);
+      field.value=clock;
+    }
+    rangeDefaults.push({value,text:field.value,date:date.value});
+  }
+  by('range-reference').textContent='Chart reference: '+ref.data.name;
+  by('range-extent').textContent='Combined displayed extent: '+extent.map(display).join(' to ');
+  const span=(c)=>{const xs=coordinates(c,axis),shift=offset(c,axis);return [xs[0]-shift,xs.at(-1)-shift].map(display).join(' to ');};
+  by('range-availability').replaceChildren(...activeCaptures(axis).map(c=>el('li',c.data.name+(c===ref?' (reference)':'')+': '+span(c))));
+  by('range-current').disabled=axis!==unit;
+  const durations=axis==='sample'?[[100,'100 samples'],[500,'500 samples'],[1000,'1,000 samples'],[5000,'5,000 samples']]:
+    [[300,'5 minutes'],[900,'15 minutes'],[1800,'30 minutes'],[3600,'hour']];
+  const shortcuts=durations.map(([size,title])=>[size-(axis==='sample'?1:0),title])
+    .filter(([size])=>extent[1]-extent[0]>=size).flatMap(([size,title])=>[[size,'First '+title],[-size,'Last '+title]]);
+  by('range-last-label').hidden=!shortcuts.length;
+  by('range-last').replaceChildren(option('','Choose duration'),...shortcuts.map(([seconds,text])=>option(seconds,text)));
   by('range-help').textContent=axis==='clock'?
-    'Time reference: '+selected.data.name+'. Enter YYYY-MM-DD HH:mm:ss.sss with Z or an offset. Without an offset, UTC is used. Excel clocks are timezone-neutral.':
-    axis==='sample'?'Enter whole, one-based sample numbers on the visible chart axis.':'Enter elapsed seconds, including fractions as needed.';
+    'Type or paste a time, or use Pick time to select hours, minutes and seconds. Typed fractions and explicit offsets are supported. '+(neutral?'This reference uses a timezone-neutral Excel clock.':'Unqualified times use the UTC chart clock.'):
+    axis==='sample'?'Enter whole, one-based sample numbers. Fractions do not identify a sample.':
+    'Enter '+(axis==='estimated'?'estimated':'recorded')+' elapsed time as HH:mm:ss.sss or seconds. Hours may exceed 24.';
   by('range-error').textContent='';
 }
 by('open-range').onclick=()=>{
-  const modes={clock:'Recorded date and time',elapsed:'Recorded elapsed seconds',estimated:'Estimated elapsed seconds',sample:'Sample numbers'};
+  const modes={sample:'Sample numbers',clock:'Recorded date and time',elapsed:'Recorded elapsed seconds',estimated:'Estimated elapsed seconds'};
   const options=Object.entries(modes).filter(([axis])=>axis==='clock'?Number.isFinite(clockBase()):activeCaptures(axis).length);
   if(!options.length){status('Import or create a capture before setting a viewing range.',true);return;}
   by('range-unit').replaceChildren(...options.map(([axis,title])=>option(axis,title)));
   by('range-unit').value=options.some(([axis])=>axis===unit)?unit:options[0][0];
   fillRange();by('range-dialog').showModal();
 };
-by('range-unit').onchange=fillRange;
+by('range-unit').onchange=()=>fillRange();
+by('range-current').onclick=()=>fillRange(view);
+by('range-full').onclick=()=>fillRange(fullRange(by('range-unit').value));
+by('range-last').onchange=event=>{
+  if(event.target.value){
+    const [start,end]=fullRange(by('range-unit').value),size=Number(event.target.value);
+    fillRange(size>0?[start,start+size]:[end+size,end]);
+  }
+};
 by('apply-range').onclick=()=>{
   const axis=by('range-unit').value;
-  const [start,end]=['range-start','range-end'].map(id=>chartRangeValue(by(id).value,axis,clockBase()));
+  const values=['start','end'].map(name=>{
+    const text=by('range-'+name).value.trim();
+    return axis==='clock'&&!/^\d{4}-\d\d-\d\d/.test(text)?by('range-'+name+'-date').value+' '+text:text;
+  });
+  const [start,end]=values.map((value,i)=>{
+    const name=i===0?'start':'end',original=rangeDefaults[i];
+    if(original&&axis!=='sample'&&by('range-'+name).value===original.text&&
+        (axis!=='clock'||by('range-'+name+'-date').value===original.date))return original.value;
+    return chartRangeValue(value,axis,clockBase());
+  });
   const error=by('range-error');
-  if(start===null||end===null||!Number.isFinite(end-start)||end<=start){error.textContent='Enter a valid start and a later end.';return;}
+  if(start===null||end===null||!Number.isFinite(end-start)){
+    error.textContent=axis==='clock'?'Enter a valid date and time at both ends.':axis==='sample'?
+      'Enter whole sample numbers. Fractional sample numbers are invalid.':'Enter valid elapsed times at both ends.';return;
+  }
+  if(end<=start){error.textContent='Enter a valid start and a later end.';return;}
+  const extent=fullRange(axis);
+  if(start<extent[0]-.00051||end>extent[1]+.00051){error.textContent='The requested range is outside the available data extent.';return;}
   if(!activeCaptures(axis).some(c=>{
     const xs=coordinates(c,axis), shift=offset(c,axis);
     return xs[lowerBound(xs,start+shift-1e-7)]<=end+shift+1e-7;
@@ -665,7 +808,25 @@ by('apply-range').onclick=()=>{
 };
 function clearMeasurement(){
   measurement=[null,null];measurementUnit=unit;measuringCursor=null;
+  measurementFractions=null;
 }
+function saveMeasurementAnchor(){
+  measurementFractions=measurement&&by('measurement-anchor').value==='view'?
+    measurement.map(value=>value===null?null:(value-view[0])/(view[1]-view[0])):null;
+}
+by('measurement-anchor').onchange=()=>{saveMeasurementAnchor();updateTrend();};
+function moveMeasurement(handle,value){
+  const other=1-handle;
+  if(by('measurement-lock').checked&&measurement[other]!==null&&measurement[handle]!==null)
+    measurement[other]+=value-measurement[handle];
+  measurement[handle]=value;
+  saveMeasurementAnchor();
+}
+for(const [id,direction] of [['measurement-back',-1],['measurement-next',1]])by(id).onclick=()=>{
+  if(!measurement?.every(Number.isFinite))return;
+  const size=Math.abs(measurement[1]-measurement[0])||(view[1]-view[0])*.1;
+  measurement=measurement.map(value=>value+direction*size);saveMeasurementAnchor();updateTrend();
+};
 by('measure').onclick=()=>{
   if(measurement)measurement=null;
   else{
@@ -673,43 +834,158 @@ by('measure').onclick=()=>{
     measurement=[.28,.7].map(fraction=>view[0]+(view[1]-view[0])*fraction);
   }
   measuringCursor=null;
-  by('measurement').hidden=!measurement;
+  canvas.classList.remove('placing-measurement');
+  saveMeasurementAnchor();
+  by('measurement').hidden=true;
+  by('measurement-details').hidden=!measurement;
+  by('measurement-details').setAttribute('aria-expanded','false');
   by('measure').setAttribute('aria-pressed',String(!!measurement));
   updateTrend();
 };
+function setMeasurementDetails(open){
+  const panel=by('measurement');
+  panel.hidden=!open;
+  if(panel.hidden){measuringCursor=null;canvas.classList.remove('placing-measurement');}
+  by('measurement-details').setAttribute('aria-expanded',String(!panel.hidden));
+  updateTrend();
+}
+by('measurement-details').onclick=()=>setMeasurementDetails(by('measurement').hidden);
+by('measurement-close').onclick=()=>{setMeasurementDetails(false);by('measurement-details').focus();};
 for(const [i,id] of ['place-a','place-b'].entries())by(id).onclick=()=>{
   measuringCursor=measuringCursor===i?null:i;renderMeasurement();
 };
 by('clear-measurement').onclick=()=>{clearMeasurement();updateTrend();};
+function measurementPens(c){
+  return c.pens.flatMap((pen,i)=>pen.visible&&pen.column>=0?[[pen,c.id+':'+i]]:[]);
+}
+function renderMeasurementPens(){
+  const entries=activeCaptures().flatMap(c=>measurementPens(c).map(([p,key])=>[c,p,key]));
+  const panel=by('measurement-pens');
+  const signature=JSON.stringify(entries.map(([c,p,key])=>[c.data.name,key,p.name,p.color,hiddenMeasurements.has(key),hiddenMeasurements.has('capture:'+c.id)]));
+  if(panel.dataset.signature===signature)return;
+  panel.dataset.signature=signature;
+  const rows=[];
+  for(const c of new Set(entries.map(([capture])=>capture))){
+    const key='capture:'+c.id,labelNode=el('label',undefined,{class:'inline'});
+    const input=toggle(!hiddenMeasurements.has(key),'Show results for '+c.data.name);
+    input.onchange=()=>{if(input.checked)hiddenMeasurements.delete(key);else hiddenMeasurements.add(key);updateTrend();};
+    labelNode.append(input,el('strong',c.data.name));rows.push(labelNode);
+  }
+  panel.replaceChildren(...rows,...entries.map(([c,pen,key])=>{
+    const title=c.data.name+' · '+pen.name, labelNode=el('label',undefined,{class:'inline'});
+    const input=toggle(!hiddenMeasurements.has(key),title);
+    input.onchange=()=>{if(input.checked)hiddenMeasurements.delete(key);else hiddenMeasurements.add(key);updateTrend();};
+    labelNode.append(input,penSwatch(c,pen),document.createTextNode(title));
+    return labelNode;
+  }));
+}
+function measuredStatistics(){
+  const target=by('measurement-stat-values');
+  target.replaceChildren();
+  if(!measurement?.every(Number.isFinite))return;
+  const [lo,hi]=[...measurement].sort((a,b)=>a-b);
+  const band=by('band').valueAsNumber;
+  for(const c of activeCaptures().filter(item=>!hiddenMeasurements.has('capture:'+item.id))){
+    const xs=coordinates(c,unit),shift=offset(c,unit);
+    const first=lowerBound(xs,lo+shift),last=lowerBound(xs,hi+shift+1e-8);
+    const indexed=timeline(c,unit).slice(first,last);
+    target.append(el('h3',c.data.name),el('p',indexed.length+' rows · sample-weighted statistics',{class:'meta'}));
+    const table=el('table'),header=table.createTHead().insertRow(),body=table.createTBody();
+    for(const title of ['Signal','Min','Max','Mean','Std dev','Peak-to-peak','Valid','Missing / invalid'])
+      header.append(el('th',title,{scope:'col'}));
+    for(const [pen,key] of measurementPens(c)){
+      if(hiddenMeasurements.has(key))continue;
+      const row=body.insertRow();
+      row.append(el('th',pen.name+(signalUnit(c,pen.column)?' ['+signalUnit(c,pen.column)+']':''),{scope:'row'}),
+        ...signalStatistics(c.data,pen.column,indexed).map(value=>el('td',label(value,6))));
+    }
+    target.append(table);
+    const mapping=analysisMapping(c);
+    if(mapping.sp<0||mapping.pv<0){
+      target.append(el('p','PID statistics need confirmed SP and PV with compatible units.',{class:'meta'}));
+      continue;
+    }
+    const time=measuredBandTime(c.data,mapping,indexed,band,c.gap);
+    const pid=analyze(c.data,mapping,indexed,{band,min:by('cv-min').valueAsNumber,max:by('cv-max').valueAsNumber,maxGap:c.gap});
+    const metrics=el('dl',undefined,{class:'download-facts'});
+    for(const [key,value] of [...pid,['Time within error band · s',time.coverage?time.inside:null],
+      ['Valid timed SP/PV coverage · s',time.coverage||null]])metrics.append(el('dt',key),el('dd',label(value,6)));
+    target.append(el('p','Timed metrics omit recording gaps and missing pairs. Auto/Manual breakdown requires a verified mode convention.',{class:'meta'}),metrics);
+  }
+}
+function queueMeasurementStatistics(){
+  if(!measurement||by('measurement').hidden||!by('measurement-stats').open){
+    clearTimeout(measurementStatsTimer);measurementStatsTimer=null;return;
+  }
+  if(!measurementStatsTimer)measurementStatsTimer=setTimeout(()=>{
+    measurementStatsTimer=null;measuredStatistics();
+  },110);
+}
+by('measurement-stats').ontoggle=queueMeasurementStatistics;
+const measurementPanel=by('measurement'),measurementHandle=measurementPanel.querySelector('h2');
+let measurementGrab=null;
+measurementHandle.onpointerdown=event=>{
+  if(event.button!==0)return;
+  const box=measurementPanel.getBoundingClientRect();
+  measurementGrab=[event.clientX-box.left,event.clientY-box.top];
+  measurementHandle.setPointerCapture(event.pointerId);
+};
+measurementHandle.onpointermove=event=>{
+  if(!measurementGrab)return;
+  const surface=measurementPanel.parentElement.getBoundingClientRect();
+  const left=clamp(0,event.clientX-surface.left-measurementGrab[0],Math.max(0,surface.width-measurementPanel.offsetWidth));
+  const top=clamp(0,event.clientY-surface.top-measurementGrab[1],Math.max(0,surface.height-measurementPanel.offsetHeight));
+  Object.assign(measurementPanel.style,{right:'auto',bottom:'auto',left:left+'px',top:top+'px'});
+};
+measurementHandle.onlostpointercapture=()=>{measurementGrab=null;};
+new ResizeObserver(()=>{
+  if(measurementPanel.hidden||!measurementPanel.style.left)return;
+  const area=measurementPanel.parentElement;
+  for(const [side,available,size] of [['left',area.clientWidth,measurementPanel.offsetWidth],['top',area.clientHeight,measurementPanel.offsetHeight]]){
+    const position=Number.parseFloat(measurementPanel.style[side]);
+    const clamped=clamp(0,position,Math.max(0,available-size));
+    if(position!==clamped)measurementPanel.style[side]=clamped+'px';
+  }
+}).observe(measurementPanel.parentElement);
 function renderMeasurement(){
-  if(!measurement)return;
+  if(!measurement||by('measurement').hidden){queueMeasurementStatistics();return;}
+  renderMeasurementPens();queueMeasurementStatistics();
   const panel=by('measurement-values');
   const [a,b]=measurement;
-  const axisLabel=value=>!Number.isFinite(value)?'—':unit==='sample'?'Sample '+label(value+1,2):
-    unit==='clock'&&Number.isFinite(clockBase())?formatClock(clockBase()+value):
+  const ref=chartReference();
+  const sampleAt=value=>ref&&Number.isFinite(value)?captureInspection(ref,value,false).sample:null;
+  const axisLabel=value=>!Number.isFinite(value)?'Unavailable':unit==='sample'?
+    (sampleAt(value)?'Sample '+(sampleAt(value).row+1):'Unavailable sample'):
+    unit==='clock'&&Number.isFinite(clockBase())?formatClock(clockBase()+value,!excelClock(ref)):
     label(value,6)+(unit==='estimated'?' s estimated':' s recorded elapsed');
   panel.replaceChildren(el('p','A '+axisLabel(a)+' · B '+axisLabel(b)+
-    (a!==null&&b!==null?' · Δ '+label(b-a,6)+(unit==='sample'?' samples':' s'):''),{class:'meta'}));
+    (a!==null&&b!==null?(unit==='sample'?(sampleAt(a)&&sampleAt(b)?' · Δ '+(sampleAt(b).row-sampleAt(a).row)+' samples':''):' · Δ '+label(b-a,6)+' s'):''),{class:'meta'}));
+  if(measurementFractions&&by('measurement-lock').checked)
+    panel.append(el('p','View anchor locks screen-relative spacing. Zoom changes the measured interval.',{class:'meta'}));
+  if(measuringCursor!==null)panel.prepend(el('p','Click the chart to place cursor '+(measuringCursor===0?'A':'B')+'.',{class:'meta',role:'status'}));
+  canvas.classList.toggle('placing-measurement',measuringCursor!==null);
   for(const [i,id] of ['place-a','place-b'].entries())by(id).setAttribute('aria-pressed',String(measuringCursor===i));
   if(measurement.every(value=>value===null)||!activeCaptures().length)return;
   const table=el('table'),heading=el('tr');
   for(const name of ['Capture / pen','A','B','Δ B − A'])heading.append(el('th',name,{scope:'col'}));
   const head=el('thead'), body=el('tbody');head.append(heading);table.append(head,body);
-  for(const c of activeCaptures()){
+  for(const c of activeCaptures().filter(item=>!hiddenMeasurements.has('capture:'+item.id))){
     const [left,right]=measurement.map(value=>captureInspection(c,value,false));
     const sampleLabel=({sample,inGap})=>sample?(Number.isFinite(sample.time)?recordedLabel(c,sample):
-      '#'+(sample.row+1)+(unit==='estimated'?' · estimated time':'')):inGap?'Recording gap':'—';
+      '#'+(sample.row+1)+(unit==='estimated'?' · estimated time':'')):inGap?'Recording gap':'Unavailable';
     const stamp=el('tr');
     const delta=Number.isFinite(left.sample?.time)&&Number.isFinite(right.sample?.time)?
-      label(right.sample.time-left.sample.time,6)+' s recorded':'—';
-    stamp.append(el('th',c.data.name,{scope:'row'}),el('td',sampleLabel(left)),el('td',sampleLabel(right)),el('td',delta));
+      label(right.sample.time-left.sample.time,6)+' s recorded':'Unavailable';
+    const sampleDelta=left.sample&&right.sample?' · '+(right.sample.row-left.sample.row)+' samples':'';
+    stamp.append(el('th',c.data.name,{scope:'row'}),el('td',sampleLabel(left)),el('td',sampleLabel(right)),el('td',delta+sampleDelta));
     body.append(stamp);
-    for(const pen of c.pens.filter(item=>item.visible&&item.column>=0)){
+    for(const [pen,key] of measurementPens(c)){
+      if(hiddenMeasurements.has(key))continue;
       const x=left.sample?number(c.data.rows[left.sample.row][pen.column]):null;
       const y=right.sample?number(c.data.rows[right.sample.row][pen.column]):null;
       const row=el('tr');
-      row.append(el('th',pen.name,{scope:'row'}),el('td',label(x,8)),el('td',label(y,8)),
-        el('td',x===null||y===null?'—':label(y-x,8)));
+      row.append(el('th',pen.name+(signalUnit(c,pen.column)?' ['+signalUnit(c,pen.column)+']':''),{scope:'row'}),el('td',label(x,8)),el('td',label(y,8)),
+        el('td',x===null||y===null?'Unavailable':label(y-x,8)));
       body.append(row);
     }
   }
@@ -730,12 +1006,12 @@ canvas.onpointerdown=event=>{
   const index=measurement?.findIndex(position=>Number.isFinite(position)&&Math.abs(value-position)<=tolerance)??-1;
   const handle=measurement?(measuringCursor??index):-1;
   if(handle>=0){
-    drag={handle};measurement[handle]=clamp(view[0],value,view[1]);measuringCursor=null;updateTrend();
+    drag={handle};moveMeasurement(handle,clamp(view[0],value,view[1]));measuringCursor=null;updateTrend();
   }else drag={x:event.clientX,view:[...view]};
 };
 canvas.onpointermove=event=>{
   if(drag?.handle!==undefined&&measurement){
-    measurement[drag.handle]=clamp(view[0],pointer(event),view[1]);updateTrend();return;
+    moveMeasurement(drag.handle,clamp(view[0],pointer(event),view[1]));updateTrend();return;
   }
   if(drag){const delta=(event.clientX-drag.x)/bounds.width*(drag.view[1]-drag.view[0]);view=drag.view.map(v=>v-delta);}
   if(playing)return;playbackPoint=null;if(qualityPointer){qualityPointer=null;updateQualityNav();}hoverPoint={x:event.clientX,y:event.clientY};cursor=pointer(event);updateTrend();
@@ -925,8 +1201,9 @@ function renderInterval(){
 by('interval-mode').onchange=event=>{
   if(!selected)return;
   const c=selected;
-  pausePlayback();c.intervalMode=event.target.value;timeCoordinates(c);renderInterval();status('');
-  if(unit==='estimated'){
+  if(c===playing?.c)pausePlayback();
+  c.intervalMode=event.target.value;timeCoordinates(c);renderInterval();status('');
+  if(unit==='estimated'&&c.visible){
     if(!captures.some(item=>item.visible&&item.interval>0)){unit='sample';by('unit').value=unit;}
     fit();
   }else updateTrend(true);
@@ -935,7 +1212,9 @@ by('accept-interval').onclick=()=>{
   if(!selected)return;
   const n=by('interval').valueAsNumber;
   if(!(n>0&&Number.isFinite(n)&&Number.isFinite(n*selected.index.length)))return status('Enter a finite positive interval in seconds.',true);
-  pausePlayback();selected.intervalMode='manual';selected.manualInterval=n;timeCoordinates(selected);renderInterval();
+  if(selected===playing?.c)pausePlayback();
+  selected.intervalMode='manual';selected.manualInterval=n;timeCoordinates(selected);renderInterval();
+  if(!selected.visible){updateTrend(true);status('Manual interval saved for the selected capture.');return;}
   unit='estimated';by('unit').value=unit;
   fit();status('Manual estimated interval applied.');
 };
@@ -954,7 +1233,7 @@ canvas.onkeydown=event=>{
   if(!['ArrowRight','ArrowLeft','ContextMenu'].includes(event.key)&&!(event.shiftKey&&event.key==='F10'))return;
   event.preventDefault();
   if(event.key==='ContextMenu'||event.key==='F10'){by('chart-menu').showModal();return;}
-  const c=selected;
+  const c=chartReference();
   if(!c||!coordinates(c,unit).length)return;
   const coords=coordinates(c,unit);
   const prior=cursor===null?-1:closest(coords,cursor+offset(c,unit));
@@ -993,7 +1272,7 @@ function playbackRows(c,timing){
   return start===null&&end===null?rows:rows.filter(s=>s.row>=(start??0)&&s.row<=(end??c.index.length-1));
 }
 function renderPlayback(){
-  const c=selected,usable=!!c?.visible&&c.index.length>0;
+  const c=chartReference(),usable=!!c&&c.index.length>0;
   const point=usable?captureAt(c):null;
   const [start,end]=c?.playRange??[null,null];
   for(const id of ['timing','speed','loop','play-origin'])by(id).disabled=!usable;
@@ -1002,15 +1281,17 @@ function renderPlayback(){
   if(usable&&by('timing').selectedOptions[0]?.disabled)by('timing').value='samples';
   by('play').disabled=!usable;
   by('stop').disabled=!playing&&!playStart;
-  by('play-set-start').disabled=by('play-set-end').disabled=by('add-marker').disabled=by('menu-marker').disabled=!point;
-  by('menu-align').disabled=!point||captures.filter(c=>c.visible).length<2;
-  if(by('alignment').value==='cursor')by('align').disabled=!point||captures.filter(c=>c.visible).length<2;
+  by('play-set-start').disabled=by('play-set-end').disabled=!point;
+  const selectedPoint=selected?.visible&&captureAt(selected);
+  by('add-marker').disabled=by('menu-marker').disabled=!selectedPoint;
+  by('menu-align').disabled=!selectedPoint||captures.filter(c=>c.visible).length<2;
+  if(by('alignment').value==='cursor')by('align').disabled=!selectedPoint||captures.filter(c=>c.visible).length<2;
   by('play-reset').disabled=start===null&&end===null;
-  const next=usable?'Samples '+(start===null?'1':start+1)+'–'+(end===null?c.index.length:end+1):'Select a visible capture';
+  const next=usable?'Samples '+(start===null?'1':start+1)+' to '+(end===null?c.index.length:end+1):'Select a visible capture';
   if(by('play-range').textContent!==next)by('play-range').textContent=next;
 }
 for(const [key,index] of [['play-set-start',0],['play-set-end',1]])by(key).onclick=()=>{
-  const c=selected,sample=c?captureAt(c):null;
+  const c=chartReference(),sample=c?captureAt(c):null;
   if(!sample)return;
   const range=[...c.playRange];range[index]=sample.row;
   if(range[0]!=null&&range[1]!=null&&range[0]>range[1]){
@@ -1018,11 +1299,11 @@ for(const [key,index] of [['play-set-start',0],['play-set-end',1]])by(key).oncli
   }
   pausePlayback();c.playRange=range;status('');updateTrend(true);
 };
-by('play-reset').onclick=()=>{if(selected)selected.playRange=[null,null];pausePlayback();status('');updateTrend(true);};
+by('play-reset').onclick=()=>{const c=chartReference();if(c)c.playRange=[null,null];pausePlayback();status('');updateTrend(true);};
 by('timing').onchange=()=>{pausePlayback();status('');updateTrend();};
 by('play').onclick=()=>{
   if(playing){pausePlayback();renderPlayback();return;}
-  const c=selected,timing=by('timing').value;
+  const c=chartReference(),timing=by('timing').value;
   if(!c?.visible)return status('Select a visible capture to play.',true);
   if(timing==='estimated'&&!c.interval)return status('Fixed-interval playback requires a detected or manual recording interval.',true);
   const rows=playbackRows(c,timing);
@@ -1107,8 +1388,10 @@ document.addEventListener('keydown',event=>{
   }
 });
 by('chart-mode').onchange=()=>{renderPens();savePreferences();updateTrend(true);};
-const PREF_KEY='pid-workstation-preferences-v1';
-const sectionIds=['section-captures','section-alignment','section-markers','section-quality','section-analysis','pid-settings','pid-compare'];
+const previewBuild=document.documentElement.dataset.preview==='v1.3';
+const storageSuffix=previewBuild?'-preview-v1.3':'';
+const PREF_KEY='pid-workstation-preferences-v1'+storageSuffix;
+const sectionIds=['section-captures','section-alignment','section-markers','section-quality','section-analysis','pid-settings','pid-compare','section-inspector','section-pens'];
 const gridDefaults={majorV:{show:true,count:0},minorV:{show:false,count:2},majorH:{show:true,count:0},minorH:{show:false,count:2}};
 const gridLabels={majorV:'Major vertical',minorV:'Minor vertical',majorH:'Major horizontal',minorH:'Minor horizontal'};
 const defaults={theme:'dark',left:222,right:265,hideLeft:false,hideRight:false,hidePlayback:false,floating:false,mode:'overlay',palette:'adaptive',sections:{},grid:structuredClone(gridDefaults)};
@@ -1121,6 +1404,7 @@ function cleanPreferences(raw){
   return {theme:p.theme==='light'?'light':'dark',left:width(p.left,222),right:width(p.right,265),
     hideLeft:p.hideLeft===true,hideRight:p.hideRight===true,floating:p.floating===true,
     mode:p.mode==='stack'?'stack':'overlay',palette:p.palette==='excel'?'excel':'adaptive',hidePlayback:p.hidePlayback===true,
+    hideInspector:p.hideInspector===true,hidePens:p.hidePens===true,
     sections:Object.fromEntries(sectionIds.filter(id=>typeof p.sections?.[id]==='boolean').map(id=>[id,p.sections[id]])),
     grid:Object.fromEntries(Object.entries(gridDefaults).map(([key,d])=>{
       const g=p.grid?.[key];
@@ -1169,10 +1453,36 @@ function applyLayout(){
   by('playback').hidden=preferences.hidePlayback;
   by('toggle-playback').textContent=preferences.hidePlayback?'Show playback':'Hide playback';
   by('toggle-playback').setAttribute('aria-expanded',String(!preferences.hidePlayback));
+  for(const [button,id,key,caption] of detailPanels){
+    by(id).hidden=preferences[key]===true;
+    by(button).textContent=(by(id).hidden?'Show ':'Hide ')+caption;
+    by(button).setAttribute('aria-pressed',String(!by(id).hidden));
+  }
   updateTrend();
 }
 by('toggle-playback').onclick=()=>{preferences.hidePlayback=!preferences.hidePlayback;applyLayout();savePreferences();};
-const initialOpen=id=>!['pid-settings','pid-compare'].includes(id);
+const detailPanels=[
+  ['toggle-inspector','section-inspector','hideInspector','stationary inspector'],
+  ['toggle-pens','section-pens','hidePens','pen configuration']
+];
+for(const [button,,key] of detailPanels)by(button).onclick=()=>{
+  preferences[key]=!preferences[key];applyLayout();savePreferences();
+};
+const panelMenu=by('panel-visibility');
+for(const action of ['collapse','expand','hide','show'])by('panels-'+action).onclick=()=>{
+  panelMenu.open=false;panelMenu.querySelector('summary').focus();
+  if(action==='collapse'||action==='expand'){
+    for(const id of sectionIds)if(id!=='section-captures'&&by(id).getClientRects().length)by(id).open=action==='expand';
+    return;
+  }
+  if(action==='hide'||action==='show'){
+    const hide=action==='hide';
+    preferences.hideLeft=preferences.hideRight=preferences.hidePlayback=hide;
+    preferences.hidePens=preferences.hideInspector=hide;
+    showChartDetails(!hide);applyLayout();savePreferences();
+  }
+};
+const initialOpen=id=>id==='section-captures';
 for(const id of sectionIds)by(id).ontoggle=()=>{
   const open=by(id).open;
   if(open===(preferences.sections[id]??initialOpen(id)))return;
@@ -1228,7 +1538,7 @@ function saveCapture(c){
   };
 }
 function workspace(){
-  return {format:'PID-WORKSPACE',version:1, layout:{...preferences},unit,view,cursor,selected:captures.indexOf(selected),notes,
+  return {format:'PID-WORKSPACE',version:1, layout:{...preferences},unit,view,cursor,selected:captures.indexOf(selected),notes,chartReferenceId,clockCoordinates:'absolute',name:workspaceName,
     analysis:Object.fromEntries(['scope','band','cv-min','cv-max'].map(id=>[id,by(id).value])), captures:captures.map(saveCapture)};
 }
 function restoreCaptures(record){
@@ -1288,9 +1598,12 @@ function appendCaptures(restored){
 }
 function applyWorkspace(record, restored=restoreCaptures(record)){
   pausePlayback();captures.splice(0,captures.length,...restored);
+  hiddenMeasurements.clear();
   if(measurement)clearMeasurement();
   serial=captures.reduce((id,c)=>Math.max(id,c.id),0);
   selected=captures[record.selected]??captures.at(-1)??null;
+  workspaceName=typeof record.name==='string'?record.name.slice(0,120):'';
+  chartReferenceId=captures.some(c=>c.id===record.chartReferenceId)?record.chartReferenceId:null;
   const next=['elapsed','sample','clock','estimated'].includes(record.unit)?record.unit:'sample';
   unit=next==='sample'||captures.some(c=>c.visible&&coordinates(c,next).length)?next:'sample';
   by('unit').value=unit;
@@ -1299,14 +1612,14 @@ function applyWorkspace(record, restored=restoreCaptures(record)){
   notes=typeof record.notes==='string'?record.notes.slice(0,10000):'';
   by('engineer-notes').value=notes;
   for(const id of ['scope','band','cv-min','cv-max'])if(typeof record.analysis?.[id]==='string')by(id).value=record.analysis[id];
-  if(record.view?.length===2&&record.view.every(Number.isFinite)&&record.view[0]<record.view[1]&&Number.isFinite(record.view[1]-record.view[0])){
+  if((unit!=='clock'||record.clockCoordinates==='absolute')&&record.view?.length===2&&record.view.every(Number.isFinite)&&record.view[0]<record.view[1]&&Number.isFinite(record.view[1]-record.view[0])){
     view=[...record.view];cursor=Number.isFinite(record.cursor)?record.cursor:null;
   }else fit();
   renderPanels();
 }
 function storage(){
   return new Promise((resolve,reject)=>{
-    const request=indexedDB.open('pid-workstation-session',1);
+    const request=indexedDB.open('pid-workstation-session'+storageSuffix,1);
     request.onupgradeneeded=()=>request.result.createObjectStore('state');
     request.onsuccess=()=>resolve(request.result);
     request.onerror=()=>reject(request.error);
@@ -1359,8 +1672,61 @@ function download(text,name,type){downloadBlob(new Blob([text],{type}),name);}
 function closeWorkspace(){by('workspace-dialog').close();}
 by('workspace-menu').onclick=()=>{by('workspace-error').textContent='';by('workspace-dialog').showModal();};
 by('downloads').onclick=()=>by('download-dialog').showModal();
+by('import-capture').onclick=()=>{closeWorkspace();by('files').click();};
 by('palette-default').onchange=event=>{preferences.palette=event.target.value;setTheme(preferences.theme);renderPens();updateTrend();};
-by('save-workspace').onclick=()=>download(JSON.stringify(workspace()),'pid-workspace.json','application/json');
+let replacement=null, saveBeforeReplace=false;
+const replacementDialog=by('workspace-replace-dialog'), filenameDialog=by('workspace-name-dialog');
+function requestReplacement(title,verb,action,always=false){
+  if(!always&&!hasWorkspaceContent()){action();return;}
+  replacement=action;
+  by('workspace-replace-title').textContent=title;
+  by('workspace-replace-details').textContent=verb+' This affects '+captures.length+
+    ' current captures and their markers, annotations, configurations, comparison settings and workspace notes. Previously exported files will not be deleted.';
+  replacementDialog.showModal();
+}
+function continueReplacement(){
+  const action=replacement;replacement=null;
+  replacementDialog.close();
+  return action?.();
+}
+replacementDialog.oncancel=()=>{replacement=null;};
+by('workspace-continue-cancel').onclick=()=>{replacement=null;};
+by('workspace-continue-discard').onclick=continueReplacement;
+function openWorkspaceSave(beforeReplace){
+  saveBeforeReplace=beforeReplace;
+  by('workspace-name').value=workspaceName||'pid-workspace';
+  by('workspace-save-error').textContent='';
+  by('workspace-save-file').textContent=beforeReplace?'Save workspace file':'Download Workspace JSON';
+  filenameDialog.showModal();by('workspace-name').select();
+}
+by('save-workspace').onclick=()=>openWorkspaceSave(false);
+by('workspace-continue-save').onclick=()=>openWorkspaceSave(true);
+by('workspace-save-file').onclick=async()=>{
+  const name=by('workspace-name').value.trim().replace(/\.json$/i,'')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/[. ]+$/,'');
+  const safeName=!name||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)?'pid-workspace':name;
+  const text=JSON.stringify({...workspace(),name:safeName});
+  if(!saveBeforeReplace){
+    download(text,safeName+'.json','application/json');workspaceName=safeName;filenameDialog.close();scheduleSave();return;
+  }
+  if(typeof window.showSaveFilePicker!=='function'){
+    by('workspace-save-error').textContent='This browser cannot confirm a file write. Cancel, download the workspace separately, then reopen this action.';
+    return;
+  }
+  const submit=by('workspace-save-file');
+  submit.disabled=true;
+  let writer;
+  try{
+    const handle=await window.showSaveFilePicker({suggestedName:safeName+'.json',types:[{description:'Workspace JSON',accept:{'application/json':['.json']}}]});
+    writer=await handle.createWritable();await writer.write(text);await writer.close();
+  }catch(error){
+    if(writer)try{await writer.abort();}catch{}
+    by('workspace-save-error').textContent=error.name==='AbortError'?'Save cancelled. The workspace was kept.':'The file could not be saved. The workspace was kept.';
+    return;
+  }finally{submit.disabled=false;}
+  if(!filenameDialog.open||!replacementDialog.open)return;
+  filenameDialog.close();await continueReplacement();
+};
 by('open-workspace').onclick=()=>by('workspace-file').click();
 by('append-workspace').onclick=()=>by('workspace-append-file').click();
 const hasWorkspaceContent=()=>captures.length>0||notes.trim().length>0;
@@ -1370,8 +1736,11 @@ by('workspace-file').onchange=async event=>{
   try{
     const record=JSON.parse(await file.text());
     const restored=restoreCaptures(record);
-    if(hasWorkspaceContent()&&!confirm('Replace the active workspace? Save it first if needed.'))return;
-    applyWorkspace(record,restored);closeWorkspace();storeSession();status('Workspace restored.');
+    requestReplacement('Open another workspace','The file will replace the active workspace.',()=>{
+      applyWorkspace(record,restored);
+      if(!workspaceName)workspaceName=file.name.replace(/\.json$/i,'').slice(0,120);
+      closeWorkspace();storeSession();status('Workspace restored.');
+    });
   }catch(error){by('workspace-error').textContent=error.message;}
 };
 by('workspace-append-file').onchange=async event=>{
@@ -1379,15 +1748,16 @@ by('workspace-append-file').onchange=async event=>{
   if(!file)return;
   try{
     const restored=restoreCaptures(JSON.parse(await file.text()));
-    if(restored.length!==1)throw Error('Append Capture accepts a workspace containing exactly one capture.');
-    appendCaptures(restored);fit();renderPanels();closeWorkspace();storeSession();status('Capture appended.');
+    if(restored.length!==1)throw Error('Import JSON Capture needs a file containing exactly one capture. Use Open Workspace for a complete session.');
+    appendCaptures(restored);fit();renderPanels();closeWorkspace();storeSession();status('Independent capture imported.');
   }catch(error){by('workspace-error').textContent=error.message;}
 };
 function wipe(clearPreferences){
   clearTimeout(saveTimer);saveTimer=null;sessionReady=false;pausePlayback();
-  captures.length=0;selected=null;serial=0;notes='';by('engineer-notes').value='';by('clipboard').value='';
+  captures.length=0;selected=null;serial=0;chartReferenceId=null;workspaceName='';notes='';by('engineer-notes').value='';by('clipboard').value='';
   cursor=null;unit='elapsed';by('unit').value=unit;playStart=null;markerEdit=null;hoverPoint=null;
   if(measurement)clearMeasurement();
+  hiddenMeasurements.clear();
   by('scope').selectedIndex=0;
   for(const id of ['band','cv-min','cv-max'])by(id).value=by(id).defaultValue;
   for(const id of ['marker-id','marker-note','marker-sample'])by(id).value='';
@@ -1397,32 +1767,49 @@ function wipe(clearPreferences){
     preferences=cleanPreferences(null);applyPreferences();
     try{localStorage.removeItem(PREF_KEY);}catch{}
   }
+  else{
+    preferences.sections={};
+    for(const id of sectionIds)by(id).open=initialOpen(id);
+    savePreferences();
+  }
   fit();renderPanels();closeWorkspace();
 }
 by('new-workspace').onclick=()=>{
-  if(hasWorkspaceContent()&&!confirm('Start a new workspace and replace the active session? Save it first if needed.'))return;
-  wipe(false);sessionReady=true;storeSession();status('New workspace.');
+  requestReplacement('Start a new workspace','This will start an empty workspace.',()=>{
+    wipe(false);sessionReady=true;storeSession();status('New workspace.');
+  });
 };
-by('clear-local').onclick=async()=>{
-  if(!confirm('Clear this app’s browser session data and preferences? Saved files will remain on disk.'))return;
-  wipe(true);
+by('clear-local').onclick=()=>requestReplacement('Clear local browser data','This will clear browser-stored workspace data and this workstation’s preferences.',async()=>{
   try{
     await sessionOperation('readwrite',store=>store.delete('active'));
+    wipe(true);
     sessionRevision=null;saveConflict=false;
     by('session-indicator').textContent='';by('session-indicator').hidden=true;by('session-indicator').classList.remove('session-conflict');
     by('session-indicator').removeAttribute('title');
     status('Local workspace and preferences cleared.');}
   catch{status('Browser session storage could not be cleared.',true);}
   finally{sessionReady=true;}
-};
+},true);
 by('open-export').onclick=()=>{
   const picker=by('export-capture-choice');
   picker.replaceChildren(...captures.map(c=>option(c.id,c.data.name)));
   picker.value=selected?.id??captures[0].id;
   by('export-error').textContent='';
+  renderExportPreview();
   by('export-dialog').showModal();
 };
-by('export-capture-choice').onchange=()=>{by('export-error').textContent='';};
+function renderExportPreview(){
+  const c=captures.find(item=>String(item.id)===by('export-capture-choice').value);
+  if(!c)return;
+  const excel=exportReadiness(c,true),generic=exportReadiness(c,false);
+  by('export-excel').disabled=!!excel;by('export-generic').disabled=!!generic;
+  by('export-preview').replaceChildren(...[
+    ['PID Capture CSV','Workstation. Keeps original source fields, supported capture settings and every marker.'],
+    ['Excel-compatible CSV',excel||'Excel PID Tool and Workstation. Keeps Excel sample fields and supported annotations, pens and axes. Omits Web-only metadata, editing state, stacked lanes and alignment.'],
+    ['Generic annotated CSV',generic||'Spreadsheet and Workstation. Keeps table cells and annotations. Omits capture configuration, roles and units stored outside the source headings.'],
+  ].flatMap(([heading,text])=>[el('dt',heading),el('dd',text)]));
+}
+by('export-capture-choice').onchange=()=>{by('export-error').textContent='';renderExportPreview();};
 let rawCapture=null;
 function rawPage(first){
   const {data}=rawCapture;
@@ -1431,7 +1818,7 @@ function rawPage(first){
   const csv=rows=>rows.map(row=>row.map(cell=>'"'+String(cell??'').replaceAll('"','""')+'"').join(',')).join('\n');
   by('raw-first').value=start+1;
   by('raw-first').max=data.rows.length;
-  by('raw-count').textContent='Samples '+(start+1)+'–'+end+' of '+data.rows.length;
+  by('raw-count').textContent='Samples '+(start+1)+' to '+end+' of '+data.rows.length;
   by('raw-data').value=csv([data.header,...(data.typedRows??data.rows).slice(start,end)]);
   by('raw-data').scrollTop=0;
   by('raw-back').disabled=!start;
@@ -1455,6 +1842,67 @@ const editorExample=[
 ];
 const editorLimit={rows:20000,columns:64,page:25};
 let tableDraft=null;
+const tableExamples=[
+  ['PID CSV','Timestamp,SP,PV,CV\n2026-01-15 09:00:00.000Z,50,48.2,35\n2026-01-15 09:00:00.250Z,50,48.8,36'],
+  ['Process TSV','Timestamp\tPressure\tMotor current\n2026-01-15 09:00:00Z\t92.4\t18.3\n2026-01-15 09:00:01Z\t91.8\t18.6'],
+  ['Without timestamps','Tank level,Valve position\n71.2,32\n72.1,34'],
+];
+for(const [dialog,field] of [['paste-dialog','clipboard'],['table-dialog','table-paste']]){
+  const details=el('details');details.append(el('summary','CSV and TSV examples'));
+  for(const [title,text] of tableExamples){
+    const button=el('button','Load '+title,{type:'button'});
+    button.onclick=()=>{
+      const input=by(field);
+      if(input.value.trim()&&input.value!==text&&!confirm('Replace the text currently entered?'))return;
+      input.value=text;input.focus();
+    };
+    details.append(el('h3',title),el('pre',text),button);
+  }
+  details.append(el('p','CSV uses commas. A spreadsheet copy usually uses tabs. Put column names on the first line. Timestamps are optional. At least one signal column must contain numbers.',{class:'meta'}));
+  by(dialog).querySelector('form').append(details);
+}
+function editorSnapshot(){
+  const {columns,rows,page,column}=tableDraft;
+  return structuredClone({columns,rows,page,column});
+}
+function syncEditorHistory(){
+  by('table-undo').disabled=!tableDraft.undo.length;
+  by('table-redo').disabled=!tableDraft.redo.length;
+}
+function rememberEditor(){
+  const limit=Math.max(1,Math.min(20,Math.floor(500000/(tableDraft.rows.length*tableDraft.columns.length))));
+  tableDraft.undo.push(editorSnapshot());tableDraft.undo.splice(0,Math.max(0,tableDraft.undo.length-limit));
+  tableDraft.redo.length=0;syncEditorHistory();
+}
+for(const [action,opposite] of [['undo','redo'],['redo','undo']])by('table-'+action).onclick=()=>{
+  const state=tableDraft[action].pop();
+  if(!state)return;
+  tableDraft[opposite].push(editorSnapshot());Object.assign(tableDraft,state);renderTable();
+};
+by('table-dialog').addEventListener('keydown',event=>{
+  if(event.target.matches('input,textarea')||!(event.ctrlKey||event.metaKey))return;
+  const key=event.key.toLowerCase();
+  if(key!=='z'&&key!=='y')return;
+  event.preventDefault();by(key==='y'||event.shiftKey?'table-redo':'table-undo').click();
+});
+function editorReorder(handle,target,kind,index){
+  handle.draggable=true;
+  handle.ondragstart=event=>event.dataTransfer.setData('application/x-pid-table-'+kind,String(index));
+  target.ondragover=event=>{if(event.dataTransfer.types.includes('application/x-pid-table-'+kind))event.preventDefault();};
+  target.ondrop=event=>{
+    const text=event.dataTransfer.getData('application/x-pid-table-'+kind);
+    if(text==='')return;
+    event.preventDefault();
+    const from=Number(text);
+    const {rows,columns}=tableDraft;
+    if(!Number.isInteger(from)||from<0||from>=(kind==='column'?columns:rows).length||from===index)return;
+    const move=list=>list.splice(index,0,list.splice(from,1)[0]);
+    rememberEditor();
+    if(kind==='column'){move(columns);for(const row of rows)move(row.cells);tableDraft.column=index;}
+    else move(rows);
+    renderTable();
+  };
+}
 function editorShape(rows,columns){
   if(rows>editorLimit.rows||columns>editorLimit.columns)
     throw Error('The table editor supports up to 20,000 samples and 64 columns.');
@@ -1474,14 +1922,18 @@ function renderTable(){
   const grid=by('table-grid'), header=el('thead'), labels=el('tr'), body=el('tbody');
   const input=(text,title,change)=>{
     const cell=el('input',undefined,{type:'text','aria-label':title,autocomplete:'off'});
-    cell.value=text;cell.oninput=()=>change(cell.value);
+    let remembered=false;
+    cell.value=text;cell.oninput=()=>{if(!remembered){remembered=true;rememberEditor();}change(cell.value);};
+    cell.onblur=()=>{remembered=false;};
     return cell;
   };
   labels.append(el('th','Sample',{scope:'col'}));
   for(const [index,entry] of columns.entries()){
     const cell=input(entry.text,'Heading '+(index+1),value=>{entry.text=value;});
     cell.onfocus=()=>{tableDraft.column=index;};
-    const heading=el('th',undefined,{scope:'col'});heading.append(cell);labels.append(heading);
+    const heading=el('th',undefined,{scope:'col'}),handle=el('span','↔',{title:'Drag column heading to reorder',class:'table-grip'});
+    editorReorder(handle,heading,'column',index);
+    heading.append(handle,cell);labels.append(heading);
   }
   const start=page*editorLimit.page,end=Math.min(start+editorLimit.page,rows.length);
   for(let index=start;index<end;index++){
@@ -1489,10 +1941,12 @@ function renderTable(){
     const heading=el('th',undefined,{scope:'row'}), remove=el('button','×',{type:'button','aria-label':'Remove sample '+(index+1)});
     remove.disabled=rows.length===1;
     remove.onclick=()=>{
-      rows.splice(index,1);
+      rememberEditor();rows.splice(index,1);
       tableDraft.page=Math.min(page,Math.ceil(rows.length/editorLimit.page)-1);renderTable();
     };
-    heading.append(el('span',String(index+1)),remove);row.append(heading);
+    const grip=el('span','↕ '+String(index+1),{title:'Drag sample to reorder',class:'table-grip'});
+    editorReorder(grip,row,'row',index);
+    heading.append(grip,remove);row.append(heading);
     for(const [col,entry] of columns.entries()){
       const cell=input(record.cells[col],(entry.text||'Column '+(col+1))+', sample '+(index+1),value=>{record.cells[col]=value;});
       cell.dataset.row=index;cell.dataset.column=col;
@@ -1502,17 +1956,18 @@ function renderTable(){
     body.append(row);
   }
   header.append(labels);grid.replaceChildren(header,body);
-  by('table-page').textContent='Samples '+(start+1)+'–'+end+' of '+rows.length;
+  by('table-page').textContent='Samples '+(start+1)+' to '+end+' of '+rows.length;
   by('table-prev').disabled=!page;
   by('table-next').disabled=end===rows.length;
   by('table-column-remove').disabled=columns.length===1;
+  syncEditorHistory();
 }
 function openTable(source=null){
   try{
     const updating=source?.editable===true;
-    tableDraft={source,updating};
+    tableDraft={source,updating,undo:[],redo:[]};
     setEditorData(source?.data.header??editorHeadings,source?.data.rows??editorExample,!!source);
-    by('table-title').textContent=updating?'Edit Table':source?'Make Editable Copy':'Create Table';
+    by('table-title').textContent=updating?'Edit Table: '+source.data.name:source?'Make Editable Copy: '+source.data.name:'Create Table';
     by('table-name').value=updating?source.data.name:source?source.data.name.slice(0,114)+' copy':'New capture';
     by('table-commit').textContent=updating?'Update Capture':'Create Capture';
     by('table-error').textContent='';
@@ -1529,8 +1984,16 @@ function tableAction(action){
   by('table-error').textContent='';
   try{action();}catch(error){by('table-error').textContent=error.message;}
 }
-by('table-example').onclick=()=>tableAction(()=>setEditorData(editorHeadings,editorExample));
-by('table-blank').onclick=()=>tableAction(()=>setEditorData(editorHeadings,[['','','','']]));
+function confirmEditorReplace(){
+  return !tableDraft.rows.some(row=>row.cells.some(value=>value.trim()))||
+    confirm('Replace the current table? You can undo this action.');
+}
+by('table-example').onclick=()=>tableAction(()=>{
+  if(confirmEditorReplace()){rememberEditor();setEditorData(editorHeadings,editorExample);}
+});
+by('table-blank').onclick=()=>tableAction(()=>{
+  if(confirmEditorReplace()){rememberEditor();setEditorData(editorHeadings,[['','','','']]);}
+});
 function addEditorColumn(){
   const {columns,rows}=tableDraft;
   let suffix=columns.length+1;
@@ -1539,17 +2002,18 @@ function addEditorColumn(){
   for(const row of rows)row.cells.push('');
 }
 by('table-column-add').onclick=()=>tableAction(()=>{
-  editorShape(tableDraft.rows.length,tableDraft.columns.length+1);addEditorColumn();renderTable();
+  editorShape(tableDraft.rows.length,tableDraft.columns.length+1);rememberEditor();addEditorColumn();renderTable();
 });
 by('table-column-remove').onclick=()=>{
   const {columns,rows,column}=tableDraft;
+  rememberEditor();
   columns.splice(column,1);
   for(const row of rows)row.cells.splice(column,1);
   tableDraft.column=Math.min(column,columns.length-1);renderTable();
 };
 function addEditorRow(){tableDraft.rows.push({cells:tableDraft.columns.map(()=>''),original:-1});}
 by('table-row-add').onclick=()=>tableAction(()=>{
-  editorShape(tableDraft.rows.length+1,tableDraft.columns.length);addEditorRow();
+  editorShape(tableDraft.rows.length+1,tableDraft.columns.length);rememberEditor();addEditorRow();
   tableDraft.page=Math.floor((tableDraft.rows.length-1)/editorLimit.page);renderTable();
 });
 by('table-grid').onpaste=event=>{
@@ -1561,6 +2025,7 @@ by('table-grid').onpaste=event=>{
     if(!pasted.length)throw Error('The clipboard contains no rows.');
     const width=pasted.reduce((max,values)=>Math.max(max,values.length),0);
     editorShape(row+pasted.length,col+width);
+    rememberEditor();
     while(tableDraft.columns.length<col+width)addEditorColumn();
     while(tableDraft.rows.length<row+pasted.length)addEditorRow();
     pasted.forEach((cells,i)=>cells.forEach((value,j)=>{tableDraft.rows[row+i].cells[col+j]=value;}));
@@ -1573,7 +2038,7 @@ by('table-paste-apply').onclick=()=>tableAction(()=>{
   if(!rows.length||rows.some(row=>row.length!==rows[0].length))throw Error('Paste a rectangular CSV or spreadsheet range.');
   const headings=by('table-paste-headings').checked?rows.shift():
     Array.from({length:rows[0].length},(_,index)=>editorHeadings[index]??'Signal '+(index+1));
-  setEditorData(headings,rows);
+  if(confirmEditorReplace()){editorShape(rows.length,headings.length);rememberEditor();setEditorData(headings,rows);}
 });
 function editedCapture(data,draft,rows){
   const {source,columns}=draft;

@@ -1,5 +1,39 @@
 import { number } from './csv.mjs';
 
+export function signalStatistics(data, column, indexed) {
+  let min=Infinity,max=-Infinity,mean=0,m2=0,valid=0;
+  for(const {row} of indexed){
+    const v=number(data.rows[row][column]);
+    if(v===null)continue;
+    valid++;min=Math.min(min,v);max=Math.max(max,v);
+    const delta=v-mean;
+    mean+=delta/valid;m2+=delta*(v-mean);
+  }
+  return [valid?min:null,valid?max:null,valid?mean:null,valid?Math.sqrt(Math.max(0,m2)/valid):null,
+    valid?max-min:null,valid,indexed.length-valid];
+}
+
+export function measuredBandTime(data,mapping,indexed,band,gap){
+  let previous=null,coverage=0,inside=0;
+  if(!(band>=0&&Number.isFinite(band)))return {coverage,inside};
+  for(const {row,time} of indexed){
+    const sp=number(data.rows[row][mapping.sp]),pv=number(data.rows[row][mapping.pv]);
+    const error=sp===null||pv===null?null:sp-pv;
+    const dt=time-previous?.time;
+    if(previous&&row===previous.row+1&&dt>0&&dt<=gap&&error!==null&&previous.error!==null){
+      coverage+=dt;
+      const delta=error-previous.error;
+      if(delta===0){if(Math.abs(error)<=band)inside+=dt;}
+      else{
+        const bounds=[(-band-previous.error)/delta,(band-previous.error)/delta].sort((a,b)=>a-b);
+        inside+=dt*Math.max(0,Math.min(1,bounds[1])-Math.max(0,bounds[0]));
+      }
+    }
+    previous={row,time,error};
+  }
+  return {coverage,inside};
+}
+
 export function analyze(dataset, mapping, indexed, { band = 1, min = 0, max = 100, hasTime = true, maxGap = Infinity } = {}) {
   let count = 0, sum = 0, absolute = 0, peak = 0, inside = 0;
   let pvCount = 0, pvMean = 0, pvM2 = 0, outputs = 0, saturated = 0, movement = 0, moves = 0;

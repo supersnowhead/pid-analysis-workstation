@@ -33,8 +33,10 @@ export function decimate(xs, ys, start, end, left, span, pixels, draw, times = x
 }
 
 export const timeline = (capture, unit) => unit === 'sample' || unit === 'estimated' ? capture.quality.rows : capture.quality.recorded;
-export const coordinates = (capture, unit) => capture.coordinates[unit === 'clock' ? 'elapsed' : unit];
+const noCoordinates=new Float64Array();
+export const coordinates = (capture, unit) => unit==='clock'&&!capture.hasClock?noCoordinates:capture.coordinates[unit === 'clock' ? 'elapsed' : unit];
 export const offset = (capture, unit) => {
+  if (unit === 'clock') return -capture.origin;
   const index = capture.reference;
   if (index < 0) return 0;
   if (unit === 'sample') return index;
@@ -44,13 +46,13 @@ export const offset = (capture, unit) => {
 };
 const formatters = new Map();
 export const label = (value, digits = 3) => {
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return 'Unavailable';
   if (!formatters.has(digits)) formatters.set(digits,new Intl.NumberFormat('en',{maximumFractionDigits:digits}));
   return formatters.get(digits).format(value);
 };
 
 export function formatDuration(seconds, tickInterval=1) {
-  if (!Number.isFinite(seconds)) return '—';
+  if (!Number.isFinite(seconds)) return 'Unavailable';
   const digits=tickInterval>=5?0:Number.isInteger(tickInterval)&&tickInterval>=1?0:Math.min(6,Math.max(3,Math.ceil(-Math.log10(tickInterval))+1));
   const resolution=10**digits;
   const rounded=Math.round((Math.abs(seconds)+Number.EPSILON)*resolution);
@@ -58,6 +60,14 @@ export function formatDuration(seconds, tickInterval=1) {
   const pair=n=>String(n).padStart(2,'0');
   return (seconds<0&&rounded>0?'−':'')+pair(Math.floor(total/3600))+':'+pair(Math.floor(total/60)%60)+':'+pair(total%60)+
     (digits?'.'+String(rounded%resolution).padStart(digits,'0'):'');
+}
+
+export function quickDuration(a,b,kind){
+  if(!Number.isFinite(a)||!Number.isFinite(b))return '';
+  const span=Math.abs(b-a);
+  if(kind==='sample')return label(Math.round(span),0)+(Math.round(span)===1?' sample':' samples');
+  const precision=span>0&&span<.01?.00001:.01;
+  return formatDuration(span,Number.isInteger(span)?1:precision)+' · '+kind;
 }
 
 export function inspectIndex(xs, rows, target, gap, recorded) {
@@ -73,6 +83,8 @@ export function inspectIndex(xs, rows, target, gap, recorded) {
 
 export function chartRangeValue(value, unit, clockBase=0) {
   if (unit!=='clock') {
+    const duration=unit==='sample'?null:/^(-)?(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)$/.exec(value.trim());
+    if(duration)return (duration[1]?-1:1)*(Number(duration[2])*3600+Number(duration[3])*60+Number(duration[4]));
     const n=number(value);
     return n===null||unit==='sample'&&!Number.isInteger(n)?null:n-(unit==='sample'?1:0);
   }
@@ -199,13 +211,12 @@ export function drawTrend(canvas, captures, active, viewport, unit, cursor, mode
   }
   for(const t of labels){
     if(majorV.show)gridLine(x(t),top,x(t),bottom);
-    const clockBase=(active?.origin??NaN)+offset(active??{reference:-1},unit);
-    const stamp=unit==='clock'&&active?.hasClock&&Number.isFinite(clockBase)?new Date((clockBase+t)*1000):null;
+    const stamp=unit==='clock'?new Date(t*1000):null;
     const interval=span/ticks;
     if(stamp&&Number.isFinite(+stamp)){
       const iso=stamp.toISOString();
       tick(iso.slice(0,10),x(t),bottom+14,'center');
-      tick(iso.slice(11,interval<1?23:19),x(t),bottom+28,'center');
+      tick(iso.slice(11,interval<1?23:19).replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1'),x(t),bottom+28,'center');
     }else tick(unit==='sample'?label(t+1,0):formatDuration(t,interval),x(t),bottom+20,'center');
   }
   const xlabel={sample:'Sample Number',elapsed:'Recorded Elapsed Time (hh:mm:ss)',estimated:'Estimated Elapsed Time (hh:mm:ss)',
@@ -258,6 +269,18 @@ export function drawTrend(canvas, captures, active, viewport, unit, cursor, mode
     ctx.setLineDash([]);
     tick(i?'B':'A',px+(i?5:-5),top+12,i?'left':'right',ink);
   }
+  function durationBadge(points,text,y,ink){
+    if(!text||!points||points.length!==2||!points.every(Number.isFinite))return;
+    const [a,b]=[...points].sort((p,q)=>p-q);
+    if(b<start||a>end)return;
+    ctx.setLineDash([]);
+    const width=ctx.measureText(text).width+12;
+    const mid=Math.min(left+pw-width/2,Math.max(left+width/2,(x(Math.max(a,start))+x(Math.min(b,end)))/2));
+    ctx.fillStyle=color('chart');ctx.fillRect(mid-width/2,y-11,width,15);
+    tick(text,mid,y,'center',ink);
+  }
+  durationBadge(options.measurement,options.measurementDuration,top+28,color('text'));
+  durationBadge(options.range,options.playbackDuration,top+(options.measurementDuration?45:28),color('accent'));
   if(cursor!==null&&cursor>=start&&cursor<=end){
     ctx.setLineDash([4,3]);gridLine(x(cursor),top,x(cursor),bottom,color('text'));ctx.setLineDash([]);
   }
